@@ -12,7 +12,15 @@ People run a scanner to find out what to do. The example has 25 flaws and needs 
 
 The fixed versions in vulnerability records could be put together into a list of upgrades without asking pip. But those versions may not fit together, and a new version can have flaws of its own. Resolving and scanning again catches both.
 
-**Cost:** time, as above. The plan also isn't guaranteed to be the smallest possible one. It tries small changes before large ones and stops at the first that clears everything.
+Fewer flaws isn't enough for a plan to be accepted. It also can't have more serious ones than before, or it could trade two minor flaws for a critical one.
+
+**Cost:** time, as above. A project with 48 exact versions took about a minute and a half.
+
+## Move as few lines as possible
+
+The first version let every line change as soon as two didn't fit together. On a project with 48 exact versions, it then changed all 48. Now only the packages that pip names in a conflict may move, first within the same major version. At the end, each edit is undone once, and it is dropped if the result is just as good. The same project now needs 27 edits.
+
+**Cost:** the plan still isn't guaranteed to be the smallest. Finding that would mean trying far more combinations.
 
 ## Let pip choose versions
 

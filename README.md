@@ -7,12 +7,14 @@ The example project in this repository has 25 known vulnerabilities. Two edits c
 ```
 25 vulnerabilities in 4 of 7 packages.
 None of them are on the list of flaws known to be used by attackers.
-Checked: the versions that pip would install today from requirements.txt. What you have
-installed may be older.
+Checked for Python 3.13: the versions that pip would install today from requirements.txt. What you
+have installed may be older. If your project uses another Python version, add --python 3.X.
 
 What to do: change these 2 lines and all 25 go away.
 
-   requirements.txt, line 2 (clears 6)
+1. Edit and save these lines:
+
+   requirements.txt, line 2 (clears 6, big jump from 2.10)
    - jinja2==2.10
    + jinja2==3.1.6
 
@@ -20,13 +22,18 @@ What to do: change these 2 lines and all 25 go away.
    - requests==2.19.1
    + requests==2.33.0
 
-To install the new versions, run:
-   pip install --upgrade --upgrade-strategy eager -r requirements.txt
+2. Turn on your project's own virtual environment, not the one that Weakest Link runs in. Then
+install the new versions:
+   python -m pip install --upgrade --upgrade-strategy eager -r ./examples/vulnerable/requirements.txt
 
 Tested: these changes were made on a copy and scanned again. 0 known vulnerabilities left.
+Not tested: whether your own code works with them. Run your app and its tests afterwards. Read the
+release notes of jinja2 first. Such a jump often changes how a package is used.
 ```
 
-The three most urgent flaws follow, each with what an attacker could do. Your files are never changed.
+The most urgent packages follow, each with what an attacker could do. Your files are never changed.
+
+It also copes with bigger projects. [A real example](docs/real-example.md) shows its plan for an older public project, and what that plan would break.
 
 ## Try it
 
@@ -75,7 +82,7 @@ Flaws are compared on one question at a time. A later question only matters when
 6. **How severe would it be?** From the CVSS score, in its standard bands.
 7. **Is there a fixed version?**
 
-In a [test against 23 past attacks](docs/ranking-test.md), questions 3, 5 and 6 put 16 of them in the top 10% on the day before they were publicly listed. Sorting by severity alone managed 12.
+Question 4 is a judgment. The others were [tested against 23 past attacks](docs/ranking-test.md): how high would each flaw have ranked on the day before it was publicly listed as attacked? Using five random samples of other flaws, this order put 14 to 16 of the 23 in the top 10%. Likelihood alone managed 15, and severity alone 10 to 12. So the order is no better than likelihood at picking the top flaws, but its worst miss was about halfway down the list, while likelihood's was near the bottom.
 
 ## Rules for your project
 
@@ -104,11 +111,36 @@ The rules are `any`, `known-attacks`, `likely`, `used`, `high` and `critical`. M
 
 The exit code is 0 when nothing fails the scan, 1 when something does, and 2 when some packages couldn't be checked. An incomplete scan is never reported as clean.
 
+## Check every change on GitHub
+
+Save this as `.github/workflows/packages.yml` in your project, and put your own Python version in the last line:
+
+```yaml
+name: Check packages
+
+on:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday, because new flaws are found all the time
+
+permissions:
+  contents: read
+
+jobs:
+  weakest-link:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx install git+https://github.com/kareemhsalama/weakest-link
+      - run: weakestlink . --fail-on known-attacks --fail-on high --python 3.13
+```
+
 ## What it can't do
 
 - It knows about published flaws. It can't find new ones, and its warnings about suspicious names are only hints.
 - "Your code doesn't seem to use it" isn't proof. Imports made while the program runs, or in notebooks, aren't seen.
-- "Tested" means that the new versions fit together and have no known flaws left. It doesn't mean your code works with them, so run your own tests after upgrading.
+- "Tested" means that the new versions fit together and were scanned again. It doesn't mean your code works with them, so run your own tests after upgrading.
+- The plan isn't always the smallest one possible. Undoing any single line would make it worse, but a different set of lines could be shorter.
 - With `--python`, conditions inside other packages, such as "only on Python 3.9", are still judged by the Python that runs the tool.
 - It reads requirements files and the standard `[project]` part of `pyproject.toml`. It doesn't read lock files or Poetry's older format, but it names any that it finds.
 
@@ -118,6 +150,7 @@ Package names, versions and vulnerability ids are sent to PyPI, OSV and EPSS. Yo
 
 - [How it works](docs/how-it-works.md): a tour of a scan and of the code
 - [Decisions](docs/decisions.md): why it is built this way, and what was rejected
+- [Real example](docs/real-example.md): the plan for an older public project
 - [Ranking test](docs/ranking-test.md): does the order predict real attacks?
 
 ## Development
@@ -125,7 +158,7 @@ Package names, versions and vulnerability ids are sent to PyPI, OSV and EPSS. Yo
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e . pytest ruff
+pip install -e . --group dev
 pytest
 ruff check . && ruff format --check .
 ```

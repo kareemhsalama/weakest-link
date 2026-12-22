@@ -166,10 +166,10 @@ def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
         console.print(f"That also clears {other} more, found only in what is installed now.")
     left = count(len(plan.remaining), "known vulnerability", "known vulnerabilities")
     console.print(f"Tested: these changes were made on a copy and scanned again. {left} left.")
-    console.print(Text(_what_was_not_tested(plan.edits), style="yellow"))
     edited = {edit.before.text for edit in plan.edits if edit.before}
     if any(problem.subject not in edited for problem in result.problems):
         console.print("That doesn't cover everything listed under Not fully checked, below.")
+    console.print(Text(_what_was_not_tested(plan.edits), style="yellow"))
     _print_remaining(console, plan)
 
 

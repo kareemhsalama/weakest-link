@@ -2,6 +2,20 @@
 
 This page follows one scan from start to finish, and says which file does what. To read the code, start with [`scan.py`](../src/weakestlink/scan.py). Its `scan()` function runs every step below in order.
 
+## Words to know first
+
+| Word | Meaning |
+| --- | --- |
+| Dependency | A package that your project needs. It is direct if you list it, and indirect if another package brings it in |
+| Virtual environment | A private set of packages, usually in a folder called `.venv`. Each project has its own, so that projects can use different versions |
+| Resolve | Choose one version of every package so that they all fit together |
+| Wheel | A ready-made package. Reading one doesn't run its code, unlike a source package |
+| CVE, GHSA, PYSEC, MAL | Ids for flaws in different databases. MAL marks a malicious package |
+| CVSS | A severity score from 0 to 10 |
+| EPSS | The estimated chance that a flaw is attacked in the next 30 days |
+| KEV | The US cybersecurity agency's list of flaws known to be used in attacks |
+| CWE | A code for the kind of mistake behind a flaw |
+
 ## The whole scan
 
 ```mermaid
@@ -52,11 +66,12 @@ If you import `requests`, then `urllib3` counts as used too, because `requests` 
 
 1. For each package with flaws, find the smallest upgrade with the fewest known flaws.
 2. Change only those lines, and ask pip whether everything still fits together.
-3. If it doesn't, let the packages that depend on them change too, and then all the others.
+3. If it doesn't, pip names the packages that are in the way. Let those move too, first within the same major version, and ask again.
 4. Look up every resulting package again. New versions can bring new flaws, so repeat this up to four times.
-5. Make the edits one at a time and count how many flaws each one clears.
+5. Undo each edit once, and drop the ones that turn out not to be needed.
+6. With up to eight edits, make them one at a time and count how many flaws each one clears.
 
-An edit is kept only if the new scan finds fewer flaws than before.
+A plan is only kept if the new scan finds fewer flaws than before, and no more serious ones.
 
 ## The other files
 
@@ -75,17 +90,4 @@ An edit is kept only if the new scan finds fewer flaws than before.
 
 ## The tests
 
-The tests don't use the internet. [`tests/conftest.py`](../tests/conftest.py) contains a small pretend one, with a few packages, their flaws and a simple stand-in for pip. [`tests/test_cli.py`](../tests/test_cli.py) runs whole scans against it, so it is a good place to see how the tool should behave.
-
-## Words used in the code
-
-| Word | Meaning |
-| --- | --- |
-| Dependency | A package that your project needs. It is direct if you list it, and indirect if another package brings it in |
-| Resolve | Choose one version of every package so that they all fit together |
-| Wheel | A ready-made package. Reading one doesn't run its code, unlike a source package |
-| CVE, GHSA, PYSEC, MAL | Ids for flaws in different databases. MAL marks a malicious package |
-| CVSS | A severity score from 0 to 10 |
-| EPSS | The estimated chance that a flaw is attacked in the next 30 days |
-| KEV | The US cybersecurity agency's list of flaws known to be used in attacks |
-| CWE | A code for the kind of mistake behind a flaw |
+The tests don't use the internet. [`tests/conftest.py`](../tests/conftest.py) contains a small pretend one, with a few packages, their flaws and a simple stand-in for pip. [`tests/test_cli.py`](../tests/test_cli.py) runs whole scans against it, so it is a good place to see how the tool should behave. [`tests/test_large_project.py`](../tests/test_large_project.py) plans for 48 packages at once, and [`tests/test_real_pip.py`](../tests/test_real_pip.py) uses the real pip to check that a scan runs no code.

@@ -58,8 +58,8 @@ def main(argv: list[str] | None = None) -> int:
 def scan_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="weakestlink",
-        description="Find the smallest change that clears a Python project's known "
-        "vulnerabilities, and prove that it works.",
+        description="Find which lines to change to clear a Python project's known "
+        "vulnerabilities, and test the change by scanning again.",
         epilog="Other commands: 'weakestlink explain ID' explains one flaw in plain words, and "
         "'weakestlink projects FOLDER' scans every project in a folder. "
         "Exit codes: 0 nothing that fails the scan, 1 vulnerabilities found, 2 the scan could "
