@@ -69,6 +69,7 @@ class ProjectFile:
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     uses_hashes: bool = False
+    files: set[Path] = field(default_factory=set)  # every file that was read
 
     @property
     def uses_other_index(self) -> bool:
@@ -82,7 +83,7 @@ def read_project(path: Path, allow_source: bool = False, python: str | None = No
     if path.name == "pyproject.toml":
         _read_pyproject(project)
     else:
-        _read_requirements(project, project.path, project.lines, allow_source, seen=set())
+        _read_requirements(project, project.path, project.lines, allow_source)
     environment = marker_environment(python)
     wanted = []
     for line in project.lines:
@@ -107,6 +108,7 @@ def marker_environment(python: str | None) -> dict[str, str]:
 
 
 def _read_pyproject(project: ProjectFile) -> None:
+    project.files.add(project.path)
     try:
         text = project.path.read_text(encoding="utf-8")
         data = tomllib.loads(text)
@@ -138,6 +140,8 @@ def _read_pyproject(project: ProjectFile) -> None:
         )
     if extras := sorted(table.get("optional-dependencies", {})):
         project.notes.append(f"Optional packages weren't checked: {', '.join(extras)}.")
+    if groups := sorted(data.get("dependency-groups", {})):
+        project.notes.append(f"Dependency groups weren't checked: {', '.join(groups)}.")
 
 
 def _line_containing(text: str, entry: str) -> int:
@@ -152,12 +156,11 @@ def _read_requirements(
     path: Path,
     target: list[RequirementLine],
     allow_source: bool,
-    seen: set[Path],
 ) -> None:
     """Read one file, and any file it includes, adding its packages to target."""
-    if path in seen:
+    if path in project.files:
         return
-    seen.add(path)
+    project.files.add(path)
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as error:
@@ -171,7 +174,7 @@ def _read_requirements(
             if option in ("--requirement", "--constraint"):
                 included = (path.parent / value).resolve()
                 into = project.constraints if option == "--constraint" else target
-                _read_requirements(project, included, into, allow_source, seen)
+                _read_requirements(project, included, into, allow_source)
             else:
                 _read_option(project, option, value, path, allow_source)
 

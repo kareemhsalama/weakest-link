@@ -91,6 +91,9 @@ def _print_verdict(console: Console, result: ScanResult) -> None:
     if ranked:
         console.print(_attack_summary(ranked))
     console.print(Text(_what_was_checked(result), style="dim"))
+    if result.skipped:
+        advice = "Give the name of a requirements file to scan it."
+        console.print(Text(f"Not checked: {join(result.skipped)}. {advice}", style="yellow"))
 
 
 def _attack_summary(ranked: list[RankedFinding]) -> str:

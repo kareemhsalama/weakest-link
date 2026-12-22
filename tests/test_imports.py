@@ -68,6 +68,11 @@ def test_project_root_is_the_folder_with_the_code(write, files, requirements, ex
     assert find_project_root(folder / requirements) == (folder / expected).resolve()
 
 
+def test_the_search_for_code_never_reaches_a_neighbouring_project(write):
+    folder = write({"other/app.py": "", "mine/requirements.txt": ""}).resolve()
+    assert find_project_root(folder / "mine/requirements.txt") == folder / "mine"
+
+
 def test_modules_come_from_the_wheel_contents():
     assert modules_in(
         [

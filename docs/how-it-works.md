@@ -68,6 +68,7 @@ An edit is kept only if the new scan finds fewer flaws than before.
 | [`words.py`](../src/weakestlink/words.py) | Turns security terms into plain sentences |
 | [`json_report.py`](../src/weakestlink/json_report.py) | Prints the result for other programs |
 | [`projects.py`](../src/weakestlink/projects.py) | Finds many projects and merges their plans |
+| [`locate.py`](../src/weakestlink/locate.py) | Finds the file to scan, and names the lists of packages that aren't read |
 | [`policy.py`](../src/weakestlink/policy.py) | Reads accepted risks and rules for failing |
 | [`pypi.py`](../src/weakestlink/pypi.py) | Asks PyPI which versions of a package exist and work here |
 | [`http.py`](../src/weakestlink/http.py) | Web settings shared by every lookup |

@@ -275,11 +275,58 @@ def test_projects_share_one_list_of_upgrades(example, write, run):
     assert "broken: not scanned. could not read gone.txt" in output
 
 
+def test_no_project_is_left_out(example, write, run):
+    folder = write(
+        {
+            "poetry/pyproject.toml": "[tool.poetry.dependencies]\njinja2 = '2.10'\n",
+            "split/requirements/base.txt": "jinja2==2.10\n",
+            "locked/uv.lock": "",
+        }
+    )
+    output = run("projects", folder)[1]
+    assert "split: 1 found" in output
+    assert "poetry: not scanned" in output
+    assert "locked: not scanned" in output
+
+
+def test_other_lists_of_packages_are_named(world, write, run):
+    world.packages = {"idna": {"3.7": []}}
+    folder = write(
+        {
+            "requirements.txt": "-r requirements/base.txt\n",
+            "requirements/base.txt": "idna\n",
+            "requirements-dev.txt": "jinja2==2.10\n",
+            "uv.lock": "",
+            "pyproject.toml": "[tool.ruff]\n",
+            "setup.py": "setup()\n",
+        }
+    )
+    assert "Not checked: requirements-dev.txt and uv.lock." in run(folder)[1]
+
+
+def test_an_imported_package_missing_from_the_list_is_named(world, write, run):
+    world.packages = {"idna": {"3.7": []}}
+    jinja2 = f"{SITE}/jinja2-2.10.dist-info"
+    folder = write(
+        {
+            "requirements.txt": "idna\n",
+            "app.py": "import jinja2\n",
+            ".venv/pyvenv.cfg": "version = 3.12.4\n",
+            f"{jinja2}/METADATA": "Name: jinja2\nVersion: 2.10\n",
+            f"{jinja2}/RECORD": "jinja2/__init__.py,,\n",
+            f"{SITE}/jinja2/__init__.py": "",
+        }
+    )
+    assert "weren't checked: jinja2" in run(folder)[1]
+
+
 @pytest.mark.parametrize(
     ("files", "message"),
     [
         ({}, "python -m pip freeze > requirements.txt"),
         ({"package.json": "{}"}, "JavaScript"),
+        ({"uv.lock": ""}, "uv export"),
+        ({"setup.py": "setup(install_requires=[])"}, "setup.py"),
     ],
 )
 def test_missing_file_is_explained(write, run, files, message):

@@ -110,7 +110,7 @@ The exit code is 0 when nothing fails the scan, 1 when something does, and 2 whe
 - "Your code doesn't seem to use it" isn't proof. Imports made while the program runs, or in notebooks, aren't seen.
 - "Tested" means that the new versions fit together and have no known flaws left. It doesn't mean your code works with them, so run your own tests after upgrading.
 - With `--python`, conditions inside other packages, such as "only on Python 3.9", are still judged by the Python that runs the tool.
-- It reads `requirements.txt` and the standard `[project]` part of `pyproject.toml`. It doesn't read lock files or Poetry's older format.
+- It reads requirements files and the standard `[project]` part of `pyproject.toml`. It doesn't read lock files or Poetry's older format, but it names any that it finds.
 
 Package names, versions and vulnerability ids are sent to PyPI, OSV and EPSS. Your code never leaves your computer.
 

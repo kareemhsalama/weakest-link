@@ -12,14 +12,15 @@ import requests
 
 from weakestlink.http import new_session
 from weakestlink.imports import find_imports, find_project_root
-from weakestlink.installed import environment_python, find_environment, read_installed
+from weakestlink.installed import environment_python, find_environment, read_installed, unlisted
+from weakestlink.locate import locate, skipped_lists
 from weakestlink.models import Finding, Package, Problem, RankedFinding
 from weakestlink.osv import VulnerabilityDatabase
 from weakestlink.plan import FixPlan, Planner
 from weakestlink.policy import AcceptedRisk, Policy, read_policy
 from weakestlink.pypi import fetch_listing
 from weakestlink.rank import UsageFinder, rank
-from weakestlink.requirements import ProjectError, ProjectFile, read_project
+from weakestlink.requirements import ProjectFile, read_project
 from weakestlink.resolve import Resolution, Resolver
 from weakestlink.signals import fetch_signals
 from weakestlink.suspicious import check_names
@@ -52,6 +53,7 @@ class ScanResult:
     accepted_unchecked: list[tuple[Problem, AcceptedRisk]] = field(default_factory=list)
     plan: FixPlan | None = None
     problems: list[Problem] = field(default_factory=list)  # packages that weren't fully checked
+    skipped: list[str] = field(default_factory=list)  # other lists of packages, not checked
     undecided: set[str] = field(default_factory=set)  # rules that lacked the facts they need
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -84,12 +86,19 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
     result = ScanResult(project, root, environment, own_environment, resolution.packages, policy)
     result.warnings += project.warnings
     result.notes += project.notes
+    result.skipped = skipped_lists(root, project.files)
     result.problems += project.problems
     installed = _read_environment(result, environment, python) if environment else []
     result.problems += _still_unchecked(resolution, project, installed)
     if installed:
         # Both matter: one is running now, and the other is what the next install brings.
         result.packages = _both(resolution.packages, installed)
+    imports = find_imports(root)
+    if own_environment and (names := unlisted(own_environment, result.packages, imports)):
+        result.warnings.append(
+            f"your code imports packages that {file.name} doesn't lead to, so they weren't "
+            f"checked: {', '.join(names)}"
+        )
 
     with new_session() as session:
         # 2. Look every package up in the vulnerability database.
@@ -123,7 +132,6 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
             signals = fetch_signals(session, open_findings)
             result.warnings += signals.warnings
             result.undecided = signals.undecided
-            imports = find_imports(root)
             if imports.unreadable:
                 names = ", ".join(imports.unreadable)
                 result.warnings.append(f"could not read these files for imports: {names}")
@@ -150,29 +158,6 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
             planner = Planner(session, resolver, database, frozenset(active))
             result.plan = planner.plan(project.lines, resolution.packages, urgency)
     return result
-
-
-def locate(path: Path) -> Path:
-    """Find the file that lists a project's packages, or explain what is missing."""
-    if path.is_file():
-        return path
-    if not path.is_dir():
-        raise ProjectError(f"there is nothing at {path}. Check the spelling.")
-    for name in ("requirements.txt", "pyproject.toml"):
-        if (path / name).is_file():
-            return path / name
-    if (path / "requirements" / "base.txt").is_file():
-        return path / "requirements" / "base.txt"
-    if (path / "package.json").is_file():
-        raise ProjectError(
-            f"{path} looks like a JavaScript project. Only Python projects are supported."
-        )
-    raise ProjectError(
-        f"{path} has no requirements.txt or pyproject.toml. One of those files lists the "
-        "packages that a Python project needs. If you have installed them already, turn on the "
-        "project's own virtual environment, and this command makes the list:\n"
-        "  python -m pip freeze > requirements.txt"
-    )
 
 
 def _read_environment(result: ScanResult, environment: Path, python: str | None) -> list[Package]:

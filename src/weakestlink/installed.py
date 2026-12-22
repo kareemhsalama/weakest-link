@@ -9,9 +9,11 @@ from pathlib import Path
 
 from packaging.utils import canonicalize_name
 
-from weakestlink.imports import modules_in
+from weakestlink.imports import ProjectImports, importing_file, modules_in
 from weakestlink.models import Package, RequirementLine
 from weakestlink.resolve import dependencies
+
+BUILD_TOOLS = {"pip", "setuptools", "wheel"}  # in most environments, whatever the project lists
 
 
 def find_environment(root: Path) -> Path | None:
@@ -35,6 +37,27 @@ def environment_python(environment: Path) -> str | None:
     return None
 
 
+def _distributions(environment: Path) -> dict[str, Distribution]:
+    """Return everything in an environment by name."""
+    folders = [*environment.glob("lib/python*/site-packages"), environment / "Lib/site-packages"]
+    installed: dict[str, Distribution] = {}
+    for item in distributions(path=[str(folder) for folder in folders if folder.is_dir()]):
+        if name := item.metadata.get("Name"):
+            installed.setdefault(canonicalize_name(name), item)
+    return installed
+
+
+def unlisted(environment: Path, checked: list[Package], imports: ProjectImports) -> list[str]:
+    """Name installed packages that the project's code imports, but that weren't checked."""
+    known = {package.name for package in checked} | BUILD_TOOLS
+    return sorted(
+        name
+        for name, item in _distributions(environment).items()
+        if name not in known
+        and importing_file(modules_in([str(file) for file in item.files or []]), imports.app)
+    )
+
+
 def read_installed(
     environment: Path, lines: list[RequirementLine], python: str | None
 ) -> tuple[list[Package], list[str]]:
@@ -42,12 +65,7 @@ def read_installed(
 
     Tools that someone installed separately are left out, since the project doesn't ask for them.
     """
-    folders = [*environment.glob("lib/python*/site-packages"), environment / "Lib/site-packages"]
-    installed: dict[str, Distribution] = {}
-    for item in distributions(path=[str(folder) for folder in folders if folder.is_dir()]):
-        if name := item.metadata.get("Name"):
-            installed.setdefault(canonicalize_name(name), item)
-
+    installed = _distributions(environment)
     direct = {line.name: line.requirement.extras for line in lines}
     missing = sorted(set(direct) - set(installed))
     packages: dict[str, Package] = {}

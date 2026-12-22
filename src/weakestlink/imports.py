@@ -18,6 +18,7 @@ SKIPPED_FOLDERS = {"__pycache__", "node_modules", "site-packages"}
 MODULE_SUFFIXES = {".py", ".so", ".pyd"}
 # Some packages ship these by accident, and a project's own folders often have the same names.
 AMBIGUOUS_MODULES = {"docs", "examples", "test", "tests"}
+PROJECT_MARKERS = (".git", "pyproject.toml", "setup.py")
 TEST_FOLDERS = {"test", "tests", "testing"}
 
 
@@ -36,17 +37,18 @@ class ProjectImports:
 def find_project_root(requirements: Path) -> Path:
     """Guess which folder holds the code that goes with a requirements file.
 
-    Usually it is the file's own folder. Some projects keep the file in a folder of its own, such
-    as requirements/base.txt, so then the search moves up until it finds code.
+    Usually it is the file's own folder. If there is no code there, the project may keep the file
+    in a folder of its own. The search only moves up to a folder that is clearly the top of a
+    project, because guessing further could reach someone else's code.
     """
     folder = requirements.resolve().parent
     if folder.name in ("requirements", "reqs"):
         return folder.parent
-    for candidate in [folder, *folder.parents]:
-        if any(_python_files(candidate)):
-            return candidate
-        if (candidate / ".git").exists() or candidate == Path.home():
-            break
+    if any(_python_files(folder)):
+        return folder
+    for parent in folder.parents:
+        if any((parent / name).exists() for name in PROJECT_MARKERS):
+            return parent
     return folder
 
 

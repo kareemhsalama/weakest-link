@@ -8,9 +8,9 @@ from rich.console import Console
 from rich.padding import Padding
 from rich.text import Text
 
+from weakestlink.locate import is_project
 from weakestlink.plan import Edit
 from weakestlink.rank import sort_key
-from weakestlink.requirements import tomllib
 from weakestlink.scan import ScanResult
 from weakestlink.words import count, printable
 
@@ -37,7 +37,7 @@ def find_projects(folder: Path) -> list[Path]:
     for current, subfolders, _ in os.walk(folder):
         path = Path(current)
         depth = len(path.relative_to(folder).parts)
-        if path != folder and _is_project(path):
+        if path != folder and is_project(path):
             found.append(path)
             subfolders.clear()
             continue
@@ -47,18 +47,6 @@ def find_projects(folder: Path) -> list[Path]:
             if depth < MAX_DEPTH and not name.startswith(".") and name not in SKIPPED_FOLDERS
         ]
     return found
-
-
-def _is_project(path: Path) -> bool:
-    if (path / "pyvenv.cfg").exists():
-        return False
-    if (path / "requirements.txt").is_file():
-        return True
-    try:
-        # Some pyproject.toml files only hold settings for tools.
-        return "project" in tomllib.loads((path / "pyproject.toml").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return False
 
 
 def combine(results: dict[str, ScanResult]) -> list[Upgrade]:

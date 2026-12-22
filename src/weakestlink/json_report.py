@@ -21,6 +21,7 @@ def to_json(result: ScanResult) -> dict:
             {**_finding(finding), "reason": risk.reason, "until": risk.until.isoformat()}
             for finding, risk in result.accepted
         ],
+        "skipped_files": result.skipped,
         "accepted_unchecked": [
             {**_problem(problem), "accepted_because": risk.reason, "until": risk.until.isoformat()}
             for problem, risk in result.accepted_unchecked
