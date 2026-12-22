@@ -41,6 +41,25 @@ class Edit:
     before: RequirementLine | None  # None means the line is new
     after: str
     clears: int | None = None  # how many flaws go away, or None if it wasn't measured
+    old_version: str = ""
+    new_version: str = ""
+
+    @property
+    def is_big_jump(self) -> bool:
+        """True if the first number of the version changes, which often breaks code."""
+        if not self.old_version or not self.new_version:
+            return False
+        return Version(self.new_version).major > Version(self.old_version).major
+
+
+@dataclass(frozen=True)
+class PythonLimit:
+    """An upgrade that would clear more flaws, but only works on another version of Python."""
+
+    name: str
+    version: str
+    needs: str  # such as ">=3.11"
+    clears: int
 
 
 @dataclass
@@ -50,6 +69,7 @@ class FixPlan:
     edits: list[Edit]
     before: int  # flaws in a fresh install of the project's file as it is now
     remaining: list[Finding] = field(default_factory=list)
+    python_limits: list[PythonLimit] = field(default_factory=list)
 
 
 class Freedom(IntEnum):
@@ -97,8 +117,9 @@ class Planner:
         best = self._drop_needless(start, best)
 
         edits = self._order(_compare(start.lines, best.lines), start, urgency)
-        edits = self._measure(edits, start, best)
-        return FixPlan(edits, len(start.findings), best.findings)
+        edits = _add_versions(self._measure(edits, start, best), start, best)
+        limits = self._python_limits(best)
+        return FixPlan(edits, len(start.findings), best.findings, limits)
 
     # Trying something out
 
@@ -159,23 +180,49 @@ class Planner:
         if not newer:
             # Not on PyPI, so rely on the versions that the flaw records give.
             return max(map(Version, fixes), default=None)
-        now, *counts = [
-            len(set(ids) - self.accepted)
-            for ids in self.database.find_ids([(package.name, str(v)) for v in [current, *newer]])
-        ]
+        now, *counts = self._count_flaws(package.name, [current, *newer])
         fewest, version = min(zip(counts, newer, strict=True))
         return version if fewest < now else None
 
+    def _python_limits(self, best: Attempt) -> list[PythonLimit]:
+        """For flaws that remain, look for a fix that only another Python version can use."""
+        versions = {package.name: package.version for package in best.packages}
+        limits = []
+        for name in sorted({finding.package.name for finding in best.findings}):
+            listing = self._listing(name)
+            if listing is None:
+                continue
+            current = Version(versions[name])
+            newer = sorted(version for version in listing.other_python if version > current)
+            now, *counts = self._count_flaws(name, [current, *newer])
+            fewest, version = min(zip(counts, newer, strict=True), default=(now, None))
+            if fewest < now:
+                # Lookups count a flaw once for each database, so count again without repeats.
+                old = sum(finding.package.name == name for finding in best.findings)
+                clears = old - len(self._scan([Package(name, str(version))]))
+                limits.append(
+                    PythonLimit(name, str(version), listing.other_python[version], clears)
+                )
+        return limits
+
+    def _count_flaws(self, name: str, versions: list[Version]) -> list[int]:
+        """Return how many open flaws each version of a package has."""
+        lookups = self.database.find_ids([(name, str(version)) for version in versions])
+        return [len(set(ids) - self.accepted) for ids in lookups]
+
     def _installable(self, name: str) -> tuple[Version, ...]:
+        listing = self._listing(name)
+        return listing.installable if listing else ()
+
+    def _listing(self, name: str) -> Listing | None:
         if self.resolver.project.uses_other_index:
-            return ()
+            return None
         if name not in self._listings:
             try:
                 self._listings[name] = fetch_listing(self.session, name, self.resolver.python)
             except (requests.RequestException, ValueError, KeyError):
                 self._listings[name] = None
-        listing = self._listings[name]
-        return listing.installable if listing else ()
+        return self._listings[name]
 
     # Changing lines until everything fits
 
@@ -430,4 +477,14 @@ def _compare(before: list[RequirementLine], after: list[RequirementLine]) -> lis
         Edit(line.name, old.get(line.name), line.text)
         for line in after
         if line.name not in old or line.requirement != old[line.name].requirement
+    ]
+
+
+def _add_versions(edits: list[Edit], start: Attempt, best: Attempt) -> list[Edit]:
+    """Note which version each edit really goes from and to, since a line may allow several."""
+    old = {package.name: package.version for package in start.packages}
+    new = {package.name: package.version for package in best.packages}
+    return [
+        replace(edit, old_version=old.get(edit.name, ""), new_version=new.get(edit.name, ""))
+        for edit in edits
     ]

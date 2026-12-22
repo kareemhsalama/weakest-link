@@ -63,6 +63,7 @@ class Finding:
     link: str = ""
     weaknesses: tuple[str, ...] = ()  # CWE ids, which name the kind of mistake behind the flaw
     malicious: bool = False  # the package itself is an attack
+    description: str = ""  # the start of the full text, for specialists
 
     @property
     def ids(self) -> frozenset[str]:

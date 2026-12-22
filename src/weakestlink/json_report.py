@@ -1,5 +1,7 @@
 """Turn the result of a scan into JSON, for other programs to read."""
 
+from dataclasses import asdict
+
 from weakestlink.models import Finding, Package, Problem, RankedFinding
 from weakestlink.plan import FixPlan
 from weakestlink.scan import ScanResult
@@ -9,6 +11,7 @@ def to_json(result: ScanResult) -> dict:
     return {
         "file": result.project.path.name,
         "checked": "installed and fresh install" if result.environment else "fresh install",
+        "python": result.python,
         "complete": result.complete,
         "fails": result.policy.fails(result.ranked),
         "packages": [_package(package) for package in result.packages],
@@ -72,11 +75,15 @@ def _plan(plan: FixPlan) -> dict:
                 "before": edit.before.text if edit.before else None,
                 "after": edit.after,
                 "clears": edit.clears,
+                "from_version": edit.old_version or None,
+                "to_version": edit.new_version or None,
+                "big_jump": edit.is_big_jump,
             }
             for edit in plan.edits
         ],
         "vulnerabilities_before": plan.before,
         "vulnerabilities_after": len(plan.remaining),
+        "needs_other_python": [asdict(limit) for limit in plan.python_limits],
         "remaining": [finding.id for finding in plan.remaining],
     }
 

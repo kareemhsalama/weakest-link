@@ -52,6 +52,7 @@ class World:
     likelihoods: dict[str, float] = field(default_factory=dict)
     uploaded: str = "2015-01-01T00:00:00Z"
     pip_runs: int = 0
+    needs_python: dict[tuple[str, str], str] = field(default_factory=dict)  # by name and version
     down: tuple[str, ...] = ()  # parts of addresses that don't answer
 
     def add_flaw(self, flaw_id, name, fixed=None, introduced="0", **extra):
@@ -112,6 +113,7 @@ class World:
                         {
                             "packagetype": "bdist_wheel",
                             "filename": f"{name.replace('-', '_')}-{version}-py3-none-any.whl",
+                            "requires_python": self.needs_python.get((name, version)),
                             "upload_time_iso_8601": self.uploaded,
                         }
                     ]
@@ -167,6 +169,7 @@ class World:
             return None
         rules = [first, *(limit for limit in limits if limit.name == name)]
         versions = sorted(self.packages.get(name, {}), key=Version, reverse=True)
+        versions = [version for version in versions if (name, version) not in self.needs_python]
         if not any(first.specifier.contains(version) for version in versions):
             raise ResolveError(
                 f"ERROR: Could not find a version that satisfies the requirement {first} "

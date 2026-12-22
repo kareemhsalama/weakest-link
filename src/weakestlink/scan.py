@@ -45,6 +45,7 @@ class ScanResult:
     root: Path
     environment: Path | None  # the virtual environment whose versions were checked too, if any
     own_environment: Path | None  # the project's virtual environment, even if it wasn't checked
+    python: str | None  # the project's Python version, if known. If not, this tool's own was used
     packages: list[Package]
     policy: Policy
     ranked: list[RankedFinding] = field(default_factory=list)
@@ -83,7 +84,9 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
     resolver = Resolver(project, options.allow_source, None if options.allow_source else python)
     resolution = resolver.resolve(project.lines)
 
-    result = ScanResult(project, root, environment, own_environment, resolution.packages, policy)
+    result = ScanResult(
+        project, root, environment, own_environment, resolver.python, resolution.packages, policy
+    )
     result.warnings += project.warnings
     result.notes += project.notes
     result.skipped = skipped_lists(root, project.files)

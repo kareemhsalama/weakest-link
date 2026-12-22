@@ -23,6 +23,7 @@ class Listing:
     prebuilt: frozenset[Version]  # those with a ready-made download for some computer
     installable: tuple[Version, ...]  # finished releases that work here, oldest first
     first_upload: datetime | None
+    other_python: dict[Version, str]  # finished releases that need another Python, and which
 
 
 def fetch_listing(session: requests.Session, name: str, python: str | None) -> Listing | None:
@@ -37,7 +38,7 @@ def fetch_listing(session: requests.Session, name: str, python: str | None) -> L
 def parse_listing(releases: dict[str, list[dict]], python: str | None) -> Listing:
     tags = usable_tags(python)
     python_version = python or platform.python_version()
-    versions, prebuilt, installable, uploads = set(), set(), [], []
+    versions, prebuilt, installable, uploads, other_python = set(), set(), [], [], {}
     for text, files in releases.items():
         try:
             version = Version(text)
@@ -50,8 +51,16 @@ def parse_listing(releases: dict[str, list[dict]], python: str | None) -> Listin
         usable = any(_is_usable(file, tags, python_version) for file in files)
         if usable and not version.is_prerelease:
             installable.append(version)
+        elif not version.is_prerelease:
+            needed = {
+                file["requires_python"] for file in files if _needs_other(file, python_version)
+            }
+            if needed:
+                other_python[version] = min(needed)
     first = datetime.fromisoformat(min(uploads).replace("Z", "+00:00")) if uploads else None
-    return Listing(frozenset(versions), frozenset(prebuilt), tuple(sorted(installable)), first)
+    return Listing(
+        frozenset(versions), frozenset(prebuilt), tuple(sorted(installable)), first, other_python
+    )
 
 
 def usable_tags(python: str | None) -> frozenset[Tag]:
@@ -60,6 +69,16 @@ def usable_tags(python: str | None) -> frozenset[Tag]:
         return frozenset(sys_tags())
     version = tuple(int(part) for part in python.split(".")[:2])
     return frozenset([*cpython_tags(version), *compatible_tags(version)])
+
+
+def _needs_other(file: dict, python_version: str) -> bool:
+    """Say whether a ready-made download rules out this Python version."""
+    try:
+        allowed = SpecifierSet(file.get("requires_python") or "")
+    except InvalidSpecifier:
+        return False
+    is_wheel = file["packagetype"] == "bdist_wheel" and not file.get("yanked")
+    return is_wheel and not allowed.contains(python_version)
 
 
 def _is_usable(file: dict, tags: frozenset[Tag], python_version: str) -> bool:

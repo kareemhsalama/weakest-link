@@ -39,13 +39,21 @@ def test_report_opens_with_a_tested_plan(example, folder, run):
     assert errors == ""  # no progress bar outside a terminal
     assert "4 vulnerabilities in 3 of 3 packages." in output
     assert "None of them are on the list" in output
-    assert "Checked: the versions that pip would install today from requirements.txt." in output
+    assert "the versions that pip would install today from requirements.txt." in output
     assert "What to do: change these 2 lines and all 4 go away." in output
-    assert "requirements.txt, line 1 (clears 1)\n   - jinja2==2.10\n   + jinja2==3.1.6" in output
+    assert (
+        "requirements.txt, line 1 (clears 1, big jump from 2.10)\n   - jinja2==2.10\n   + jinja2==3.1.6"
+        in output
+    )
     assert "2. Turn on your project's own virtual environment" in output
     assert "python -m pip install --upgrade --upgrade-strategy eager -r" in output
     assert "scanned again. 0 known vulnerabilities left." in output
-    assert "To see the other 1" in output
+    assert "Not tested: whether your own code works" in output
+    assert "Read the release notes of jinja2 first" in output
+    assert "If your project uses another Python version, add --python" in output
+    assert "2. urllib3 1.23, 2 vulnerabilities" in output
+    assert "weakestlink explain requests" in output
+    assert "Flaw in" not in output  # titles are for specialists, and --details shows them
     assert "CVE-1" not in output
 
 
@@ -107,7 +115,7 @@ def test_installed_versions_are_checked_when_there_are_any(example, write, run):
     )
     code, output, _ = run(folder)
     assert code == 1
-    assert "Checked: the versions installed in .venv" in output
+    assert "the versions installed in .venv" in output
     assert "What to do: update what is installed. requirements.txt is fine." in output
     code, output, _ = run(folder, "--fresh")
     assert code == 0
@@ -252,6 +260,28 @@ def test_explain(example, folder, run):
     assert "line 2: change requests==2.19.1 to requests==2.33.0" in output
     assert run("explain", "jinja2", folder)[1].startswith("jinja2: Flaw in jinja2")
     assert run("explain", "CVE-999", folder)[0] == 2
+
+
+def test_explaining_a_package_mentions_its_other_flaws(example, folder, run):
+    example.flaws["CVE-3"]["details"] = (
+        "### Impact\n\nA `proxy` can [read](https://x.y) it.\n\nMore."
+    )
+    output = run("explain", "urllib3", folder)[1]
+    assert "In the words of the database: A proxy can read it." in output
+    assert "It has 1 other known flaw." in output
+    assert "CVE-4: Flaw in urllib3" in output
+
+
+def test_an_older_python_is_named_as_the_obstacle(world, write, run):
+    world.packages = {"app": {"1.0": [], "2.0": [], "3.0": []}}
+    world.add_flaw("CVE-1", "app", fixed="2.0")
+    world.add_flaw("CVE-2", "app", fixed="3.0")
+    world.needs_python = {("app", "3.0"): ">=3.99"}
+    folder = write({"requirements.txt": "app==1.0\n"})
+    output = run(folder, "--python", "3.10")[1]
+    assert "+ app==2.0" in output
+    assert "app 3.0 would clear 1 more, but it needs Python 3.99 or later." in output
+    assert "Checked for Python 3.10:" in output
 
 
 def test_projects_share_one_list_of_upgrades(example, write, run):

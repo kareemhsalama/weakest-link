@@ -5,6 +5,8 @@ back it up.
 """
 
 import os
+import platform
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -14,8 +16,8 @@ from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
-from weakestlink.models import Finding, Problem, RankedFinding
-from weakestlink.plan import Edit, FixPlan
+from weakestlink.models import Problem, RankedFinding
+from weakestlink.plan import Edit, FixPlan, PythonLimit
 from weakestlink.scan import ScanResult
 from weakestlink.words import (
     RATINGS,
@@ -27,11 +29,13 @@ from weakestlink.words import (
     printable,
     reasons,
     sentence,
+    short_python,
     what_could_happen,
 )
 
 RATING_STYLES = ("cyan", "yellow", "red", "bold red")
-MOST_URGENT = 3  # how many flaws to show without --details
+MOST_NAMED = 3  # how many packages to name in a sentence
+MOST_URGENT = 3  # how many packages to show without --details
 FLAWS = ("vulnerability", "vulnerabilities")
 
 
@@ -45,7 +49,7 @@ def print_report(console: Console, result: ScanResult, details: bool = False) ->
         if details:
             _print_all(console, result)
         else:
-            _print_most_urgent(console, result.ranked)
+            _print_most_urgent(console, result)
     _print_unchecked(console, result.problems)
     _print_accepted(console, result)
     for rule in result.undecided_rules:
@@ -107,21 +111,26 @@ def _attack_summary(ranked: list[RankedFinding]) -> str:
 
 
 def _what_was_checked(result: ScanResult) -> str:
-    """Say which versions the result is about, so that "nothing found" can't mislead."""
+    """Say what the result is about, so that "nothing found" can't mislead."""
     file = result.project.path.name
+    python = short_python(result.python or platform.python_version())
+    text = f"Checked for Python {python}: "
     if result.environment:
-        text = (
-            f"Checked: the versions installed in {result.environment.name}, and those that pip "
-            f"would install today from {file}."
+        text += (
+            f"the versions installed in {result.environment.name}, and those that pip would "
+            f"install today from {file}."
         )
         if number := result.only_in_file:
             verb = "is" if number == 1 else "are"
             text += f" {number} of the flaws {verb} only in what {file} asks for."
-        return text
-    return (
-        f"Checked: the versions that pip would install today from {file}. "
-        "What you have installed may be older."
-    )
+    else:
+        text += (
+            f"the versions that pip would install today from {file}. What you have installed may "
+            "be older."
+        )
+    if result.python is None:
+        text += " If your project uses another Python version, add --python 3.X."
+    return text
 
 
 def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
@@ -136,7 +145,7 @@ def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
         return
     if not plan.edits:
         console.print(Text("What to do: no upgrade fixes this yet.", style="bold"))
-        _print_remaining(console, plan.remaining)
+        _print_remaining(console, plan)
         return
 
     cleared = plan.before - len(plan.remaining)
@@ -157,10 +166,22 @@ def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
         console.print(f"That also clears {other} more, found only in what is installed now.")
     left = count(len(plan.remaining), "known vulnerability", "known vulnerabilities")
     console.print(f"Tested: these changes were made on a copy and scanned again. {left} left.")
+    console.print(Text(_what_was_not_tested(plan.edits), style="yellow"))
     edited = {edit.before.text for edit in plan.edits if edit.before}
     if any(problem.subject not in edited for problem in result.problems):
         console.print("That doesn't cover everything listed under Not fully checked, below.")
-    _print_remaining(console, plan.remaining)
+    _print_remaining(console, plan)
+
+
+def _what_was_not_tested(edits: list[Edit]) -> str:
+    text = (
+        "Not tested: whether your own code works with them. Run your app and its tests afterwards."
+    )
+    jumps = [edit.name for edit in edits if edit.is_big_jump]
+    if jumps:
+        which = join(jumps) if len(jumps) <= MOST_NAMED else "the packages marked as a big jump"
+        text += f" Read the release notes of {which} first. Such a jump often changes how a package is used."
+    return text
 
 
 def _print_edit(console: Console, edit: Edit, file: Path) -> None:
@@ -174,12 +195,14 @@ def _print_edit(console: Console, edit: Edit, file: Path) -> None:
     else:
         where = f"{file.name}, new line"
     table.add_row(Text("+", "green"), Text(printable(edit.after), "green"))
+    effects = []
     if edit.clears:
-        effect = f"clears {edit.clears}"
+        effects.append(f"clears {edit.clears}")
     elif edit.clears == 0:
-        effect = "needed so that the new versions fit together"
-    else:
-        effect = ""
+        effects.append("needed so that the new versions fit together")
+    if edit.is_big_jump:
+        effects.append(f"big jump from {edit.old_version}")
+    effect = ", ".join(effects)
     console.print()
     console.print(Text(f"   {where}" + (f" ({effect})" if effect else ""), style="dim"))
     console.print(Padding(table, (0, 0, 0, 3)))
@@ -233,26 +256,44 @@ def _local_path(path: Path) -> str:
     return shlex.quote(relative if relative.startswith(".") else f"./{relative}")
 
 
-def _print_remaining(console: Console, remaining: list[Finding]) -> None:
-    if not remaining:
+def _print_remaining(console: Console, plan: FixPlan) -> None:
+    if not plan.remaining:
         return
-    names = sorted({finding.package.name for finding in remaining})
-    console.print(
-        f"No newer version that fits your project clears the rest, in {join(names)}. Scan again "
-        "from time to time, or accept the risk for now in weakestlink.toml."
-    )
-
-
-def _print_most_urgent(console: Console, ranked: list[RankedFinding]) -> None:
-    console.print(Text("\nMost urgent", style="bold"))
-    for position, item in enumerate(ranked[:MOST_URGENT], start=1):
-        console.print(
-            Text(f"{position}. {item.finding.package.name}: {printable(item.finding.summary)}")
+    for limit in plan.python_limits:
+        text = (
+            f"An older Python is in the way: {limit.name} {limit.version} would clear "
+            f"{limit.clears} more, but it needs {_describe_python(limit)}."
         )
-        console.print(_rows([("What could happen", what_could_happen(item))]))
-    hidden = len(ranked) - MOST_URGENT
-    more = f"To see the other {hidden}, with" if hidden > 0 else "For"
-    console.print(Text(f"\n{more} ids, scores and links, add --details.", style="dim"))
+        console.print(Text(text, style="yellow"))
+    limited = {limit.name for limit in plan.python_limits}
+    names = sorted({finding.package.name for finding in plan.remaining} - limited)
+    if names:
+        console.print(
+            f"No newer version that fits your project clears what is left in {join(names)}. Scan "
+            "again from time to time, or accept the risk for now in weakestlink.toml."
+        )
+
+
+def _describe_python(limit: PythonLimit) -> str:
+    lowest = re.fullmatch(r">=\s*(\d+\.\d+)(\.0)?", limit.needs)
+    return f"Python {lowest.group(1)} or later" if lowest else f"Python {limit.needs}"
+
+
+def _print_most_urgent(console: Console, result: ScanResult) -> None:
+    """Show the worst flaw of the most urgent packages, by what it could lead to."""
+    console.print(Text("\nMost urgent", style="bold"))
+    packages: dict[str, list[RankedFinding]] = {}
+    for item in result.ranked:
+        packages.setdefault(item.finding.package.name, []).append(item)
+    for position, (name, items) in enumerate(list(packages.items())[:MOST_URGENT], start=1):
+        flaws = count(len(items), *FLAWS)
+        console.print(Text(f"{position}. {name} {items[0].finding.package.version}, {flaws}"))
+        console.print(_rows([("What could happen", what_could_happen(items[0]))]))
+    first = next(iter(packages))
+    path = _local_path(result.project.path)
+    console.print("\nTo have the first one explained in plain words, run:")
+    console.print(Text(f"   weakestlink explain {first} {path}", style="cyan"), soft_wrap=True)
+    console.print(Text("For every flaw, with ids, scores and links, add --details.", style="dim"))
 
 
 def _print_all(console: Console, result: ScanResult) -> None:
@@ -330,11 +371,24 @@ def print_explanation(console: Console, result: ScanResult, item: RankedFinding)
         source,
     )
     kinds = [WEAKNESSES[name] for name in finding.weaknesses if name in WEAKNESSES]
-    section("What is wrong with it?", *(kinds or [finding.summary]))
+    source_text = [f"In the words of the database: {finding.description}"]
+    section("What is wrong with it?", *kinds, *(source_text if finding.description else []))
     section("What could happen?", what_could_happen(item))
     section("Does it affect you?", *_how_it_affects(item))
     section("What should you do?", *_steps_for(result, item))
     section("Where can you read more?", finding.link)
+    others = [
+        other
+        for other in result.ranked
+        if other.finding.package.name == package.name and other is not item
+    ]
+    if others:
+        section(
+            f"What else is wrong with {package.name}?",
+            f"It has {count(len(others), 'other known flaw')}. Put an id in place of the name to "
+            "have that one explained:",
+            *(f"{other.finding.id}: {other.finding.summary}" for other in others),
+        )
 
 
 def _how_it_affects(item: RankedFinding) -> list[str]:

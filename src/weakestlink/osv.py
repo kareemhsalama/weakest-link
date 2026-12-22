@@ -4,6 +4,8 @@ OSV collects many databases, including one of malicious packages. One flaw often
 several of them, so records that share an id are merged into one finding.
 """
 
+import re
+import textwrap
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,6 +19,7 @@ from weakestlink.models import Finding, Package
 
 API = "https://api.osv.dev/v1"
 BATCH_SIZE = 500
+DESCRIPTION_LENGTH = 600  # characters
 MALICIOUS_PREFIX = "MAL-"  # ids from the database of malicious packages
 
 
@@ -132,6 +135,7 @@ def to_finding(package: Package, group: list[dict]) -> Finding:
         package=package,
         id=ordered[0],
         aliases=tuple(ordered[1:]),
+        description=_opening(next((r["details"] for r in records if r.get("details")), "")),
         summary=texts[0].strip().splitlines()[0] if texts else "No description available",
         fixed_in=str(max(fixes)) if fixes else None,
         severity=severity,
@@ -140,6 +144,17 @@ def to_finding(package: Package, group: list[dict]) -> Finding:
         weaknesses=tuple(dict.fromkeys(weaknesses)),
         malicious=any(name.startswith(MALICIOUS_PREFIX) for name in names),
     )
+
+
+def _opening(details: str) -> str:
+    """Return the first real paragraph of a long description, without its Markdown."""
+    for paragraph in re.split(r"\n\s*\n", details):
+        lines = [line for line in paragraph.splitlines() if not line.lstrip().startswith("#")]
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", " ".join(lines))  # keep only a link's words
+        text = " ".join(re.sub(r"[`*]", "", text).split())
+        if text:
+            return textwrap.shorten(text, DESCRIPTION_LENGTH, placeholder=" ...")
+    return ""
 
 
 def _severity(records: list[dict]) -> tuple[float, str] | tuple[None, None]:

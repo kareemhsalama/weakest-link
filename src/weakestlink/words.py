@@ -127,6 +127,11 @@ def sentence(text: str) -> str:
     return f"{text[0].upper()}{text[1:]}."
 
 
+def short_python(version: str) -> str:
+    """Shorten 3.12.4 to 3.12, which is what decides whether a package works."""
+    return ".".join(version.split(".")[:2])
+
+
 def percent(share: float) -> str:
     return "under 0.1%" if share < 0.001 else f"{share:.2%}"
 
