@@ -1,0 +1,228 @@
+"""Tests of whole scans, from the project's file to the printed report."""
+
+import io
+import json
+from datetime import date, timedelta
+
+import pytest
+from rich.console import Console
+
+from weakestlink import cli
+from weakestlink.scan import ScanOptions, scan
+
+SITE = ".venv/lib/python3.12/site-packages"
+
+
+@pytest.fixture
+def run(monkeypatch, capsys):
+    """Run the command line and return its exit code, output and errors."""
+    monkeypatch.setattr(cli, "_console", lambda: Console(width=300, highlight=False, markup=False))
+
+    def main(*arguments):
+        code = cli.main([str(argument) for argument in arguments])
+        captured = capsys.readouterr()
+        return code, "\n".join(x.rstrip() for x in captured.out.splitlines()), captured.err
+
+    return main
+
+
+@pytest.fixture
+def folder(write):
+    return write(
+        {"requirements.txt": "jinja2==2.10\nrequests==2.19.1\n", "app.py": "import requests\n"}
+    )
+
+
+def test_report_opens_with_a_tested_plan(example, folder, run):
+    code, output, errors = run(folder)
+    assert code == 1
+    assert errors == ""  # no progress bar outside a terminal
+    assert "4 vulnerabilities in 3 of 3 packages." in output
+    assert "None of them are on the list" in output
+    assert "Checked: the versions that pip would install today from requirements.txt." in output
+    assert "What to do: change these 2 lines and all 4 go away." in output
+    assert "requirements.txt, line 1 (clears 1)\n   - jinja2==2.10\n   + jinja2==3.1.6" in output
+    assert "pip install --upgrade --upgrade-strategy eager -r" in output
+    assert "scanned again. 0 known vulnerabilities left." in output
+    assert "To see the other 1" in output
+    assert "CVE-1" not in output
+
+
+def test_packages_used_through_others_outrank_unused_ones(example, folder):
+    result = scan(ScanOptions(folder))
+    assert [item.finding.package.name for item in result.ranked] == [
+        "requests",
+        "urllib3",
+        "urllib3",
+        "jinja2",
+    ]
+
+
+def test_details_show_every_flaw(example, folder, run):
+    example.exploited = ["CVE-3"]
+    example.likelihoods = {"CVE-3": 0.5}
+    _, output, _ = run(folder, "--details")
+    assert "1 of them is already used by attackers" in output
+    assert "Your code uses it through requests." in output
+    assert "known to be used in attacks; 50.00% chance of attack within 30 days" in output
+    for flaw in ("CVE-1", "CVE-2", "CVE-3", "CVE-4"):
+        assert f"Ids                   {flaw}" in output
+
+
+def test_json_has_everything(example, folder, run):
+    code, output, _ = run(folder, "--json")
+    data = json.loads(output)
+    assert code == 1
+    assert (data["complete"], data["fails"], data["checked"]) == (True, True, "fresh install")
+    assert data["findings"][0]["rank"] == 1
+    assert data["findings"][0]["usage"] == "imported"
+    assert data["plan"]["vulnerabilities_after"] == 0
+    assert data["plan"]["edits"][0]["line"] in (1, 2)
+
+
+def test_clean_project(world, write, run):
+    world.packages = {"idna": {"3.7": []}}
+    code, output, _ = run(write({"requirements.txt": "idna\n"}))
+    assert code == 0
+    assert "No known vulnerabilities found in 1 package." in output
+    assert "What you have installed may be older." in output
+
+
+def test_incomplete_scan_never_looks_clean(world, write, run):
+    world.packages = {"idna": {"3.7": []}}
+    code, output, _ = run(write({"requirements.txt": "idna\nmade-up\n"}))
+    assert code == 2
+    assert "not everything could be checked" in output
+    assert "There is no package called made-up on PyPI." in output
+
+
+def test_installed_versions_are_checked_when_there_are_any(example, write, run):
+    folder = write(
+        {
+            "requirements.txt": "jinja2\n",
+            ".venv/pyvenv.cfg": "version = 3.12.4\n",
+            f"{SITE}/jinja2-2.10.dist-info/METADATA": "Name: jinja2\nVersion: 2.10\n",
+        }
+    )
+    code, output, _ = run(folder)
+    assert code == 1
+    assert "Checked: the versions installed in .venv" in output
+    assert "What to do: update what is installed. requirements.txt is fine." in output
+    code, output, _ = run(folder, "--fresh")
+    assert code == 0
+
+
+def test_incomplete_environment_is_not_used(example, write, run):
+    folder = write({"requirements.txt": "jinja2\n", ".venv/pyvenv.cfg": "version = 3.12.4\n"})
+    code, output, _ = run(folder)
+    assert code == 0
+    assert "doesn't have jinja2, so it wasn't used" in output
+
+
+def test_removed_malware_is_an_alarm(world, write, run):
+    world.add_flaw("MAL-1", "trap", summary="Malicious code in trap")
+    code, output, _ = run(write({"requirements.txt": "trap\n"}), "--fail-on", "known-attacks")
+    assert code == 1
+    assert output.startswith("STOP: trap (any version) is malicious.")
+
+
+def test_malware_cannot_be_accepted(world, write, run):
+    world.packages = {"trap": {"1.0": []}}
+    world.add_flaw("MAL-1", "trap")
+    policy = '[[accept]]\nid = "MAL-1"\nreason = "x"\nuntil = 2999-01-01\n'
+    code, output, _ = run(write({"requirements.txt": "trap\n", "weakestlink.toml": policy}))
+    assert code == 1
+    assert "STOP" in output
+
+
+@pytest.mark.parametrize(("days", "code"), [(0, 0), (-1, 1)])
+def test_accepted_risks_count_until_they_run_out(example, write, run, days, code):
+    until = date.today() + timedelta(days=days)
+    policy = f'[[accept]]\nid = "CVE-1"\nreason = "Fixed templates."\nuntil = {until}\n'
+    folder = write({"requirements.txt": "jinja2==2.10\n", "weakestlink.toml": policy})
+    result, output, _ = run(folder)
+    assert result == code
+    assert ("Accepted for now" in output) == (code == 0)
+    assert ("ran out" in output) == (code == 1)
+
+
+def test_rules_decide_the_exit_code(example, folder, run):
+    assert run(folder, "--fail-on", "critical")[0] == 0
+    assert run(folder, "--fail-on", "critical", "--fail-on", "high")[0] == 1
+    code, _, errors = run(folder, "--fail-on", "sometimes")
+    assert (code, "not a rule" in errors) == (2, True)
+
+
+def test_explain(example, folder, run):
+    example.flaws["CVE-3"]["database_specific"] = {"cwe_ids": ["CWE-93"]}
+    code, output, _ = run("explain", "cve-3", folder)
+    assert code == 0
+    assert "Another package that you use needs it." in output
+    assert "CRLF injection: hidden line breaks" in output
+    assert "Your code uses it through requests." in output
+    assert "line 2: change requests==2.19.1 to requests==2.33.0" in output
+    assert run("explain", "jinja2", folder)[1].startswith("jinja2: Flaw in jinja2")
+    assert run("explain", "CVE-999", folder)[0] == 2
+
+
+def test_projects_share_one_list_of_upgrades(example, write, run):
+    folder = write(
+        {
+            "one/requirements.txt": "requests==2.19.1\n",
+            "one/examples/requirements.txt": "jinja2==2.10\n",  # part of one, so not listed
+            "group/two/pyproject.toml": '[project]\ndependencies = [\n"requests==2.19.1",\n]\n',
+            "three/requirements.txt": "jinja2==2.10\n",
+            "broken/requirements.txt": "-r gone.txt\n",
+            "settings/pyproject.toml": "[tool.x]\n",
+        }
+    )
+    example.exploited = ["CVE-1"]
+    code, output, _ = run("projects", folder)
+    assert code == 1
+    assert "7 vulnerabilities in 3 projects." in output
+    assert "1. jinja2 in 1 project, clears 1" in output
+    assert "2. requests in 2 projects, clears 6" in output
+    assert "group/two: 3 found, 0 left after the upgrades" in output
+    assert "broken: not scanned. could not read gone.txt" in output
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ({}, "pip freeze > requirements.txt"),
+        ({"package.json": "{}"}, "JavaScript"),
+    ],
+)
+def test_missing_file_is_explained(write, run, files, message):
+    code, _, errors = run(write(files) if files else write({"empty": ""}))
+    assert code == 2
+    assert message in errors
+
+
+def test_control_characters_never_reach_the_terminal(example, write, run):
+    example.add_flaw("CVE-1", "jinja2", summary="Bad\x1b[2J title [bold]")
+    text = "jinja2==2.10\n\x1b[31mred\n"
+    _, output, errors = run(write({"requirements.txt": text}), "--details")
+    assert "\x1b" not in output + errors
+    assert "Bad[2J title [bold]" in output
+
+
+def test_progress_is_announced(example, folder):
+    steps = []
+    scan(ScanOptions(folder), steps.append)
+    assert len(steps) == cli.STEPS
+
+
+def test_progress_bar_is_silent_without_a_terminal(monkeypatch):
+    stream = io.StringIO()
+    monkeypatch.setattr("sys.stderr", stream)
+    with cli._progress(2) as on_step:
+        on_step("Working")
+    assert stream.getvalue() == ""
+
+
+def test_bad_options_are_explained(folder, run):
+    assert "isn't a Python version" in run(folder, "--python", "new")[2]
+    assert "there is no folder" in run(folder, "--source", folder / "gone")[2]
+    assert "there is nothing at" in run(folder / "gone")[2]
+    assert "there is no folder" in run("projects", folder / "gone")[2]

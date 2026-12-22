@@ -1,0 +1,3 @@
+# Deliberately old versions with published vulnerabilities. Do not install these.
+jinja2==2.10
+requests==2.19.1

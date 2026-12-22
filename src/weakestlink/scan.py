@@ -1,0 +1,176 @@
+"""Run a whole scan, one step after another.
+
+This is the best place to start reading the code. Every other file handles one of these steps.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+from weakestlink.http import new_session
+from weakestlink.imports import find_imports, find_project_root
+from weakestlink.installed import environment_python, find_environment, read_installed
+from weakestlink.models import Finding, Package, Problem, RankedFinding
+from weakestlink.osv import VulnerabilityDatabase
+from weakestlink.plan import FixPlan, Planner
+from weakestlink.policy import AcceptedRisk, Policy, read_policy
+from weakestlink.rank import UsageFinder, rank
+from weakestlink.requirements import ProjectError, ProjectFile, read_project
+from weakestlink.resolve import Resolution, Resolver
+from weakestlink.signals import fetch_signals
+from weakestlink.suspicious import check_names
+
+STEPS = 5  # how many times scan() calls on_step
+
+
+@dataclass(frozen=True)
+class ScanOptions:
+    path: Path
+    source: Path | None = None  # where the project's code is, if not beside the file
+    allow_source: bool = False
+    python: str | None = None
+    fresh: bool = False  # ignore what is installed
+
+
+@dataclass
+class ScanResult:
+    """Everything a report needs."""
+
+    project: ProjectFile
+    root: Path
+    environment: Path | None  # the virtual environment that was checked, if any
+    packages: list[Package]
+    policy: Policy
+    ranked: list[RankedFinding] = field(default_factory=list)
+    accepted: list[tuple[Finding, AcceptedRisk]] = field(default_factory=list)
+    plan: FixPlan | None = None
+    problems: list[Problem] = field(default_factory=list)  # packages that weren't fully checked
+    warnings: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: None) -> ScanResult:
+    """Scan one project. on_step is called with a description as each step starts."""
+    # 1. Find out which packages the project asks for, and at which versions.
+    on_step("Working out package versions")
+    file = locate(options.path)
+    root = options.source or (options.path if options.path.is_dir() else find_project_root(file))
+    root = root.resolve()
+    environment = None if options.fresh else find_environment(root)
+    python = options.python or (environment_python(environment) if environment else None)
+    project = read_project(file, options.allow_source, python)
+    policy = read_policy([file.resolve().parent, root])
+    resolver = Resolver(project, options.allow_source, None if options.allow_source else python)
+    resolution = resolver.resolve(project.lines)
+
+    result = ScanResult(project, root, environment, resolution.packages, policy)
+    result.notes += project.notes
+    if environment:
+        _use_installed(result, environment, python)
+    # What pip can't find today only matters if today's versions are being checked.
+    result.problems += project.problems
+    if result.environment is None:
+        result.problems += resolution.problems
+
+    with new_session() as session:
+        # 2. Look every package up in the vulnerability database.
+        on_step(f"Looking up {len(result.packages)} packages")
+        database = VulnerabilityDatabase(session)
+        findings = database.find(result.packages)
+        findings += _removed_malware(database, resolution, project)
+        today = date.today()
+        active = policy.active(today)
+        open_findings = []
+        for finding in findings:
+            risk = next((active[i] for i in sorted(finding.ids) if i in active), None)
+            # Malware is never a risk to live with.
+            if risk and not finding.malicious:
+                result.accepted.append((finding, risk))
+            else:
+                open_findings.append(finding)
+        result.warnings += [
+            f"the accepted risk {risk.id} ran out on {risk.until}, so it counts again"
+            for risk in policy.expired(findings, today)
+        ]
+
+        # 3. Decide which flaws matter most.
+        on_step("Checking for known attacks and how your code uses each package")
+        if open_findings:
+            signals = fetch_signals(session, open_findings)
+            result.warnings += signals.warnings
+            imports = find_imports(root)
+            if imports.unreadable:
+                names = ", ".join(imports.unreadable)
+                result.warnings.append(f"could not read these files for imports: {names}")
+            finder = UsageFinder(session, imports, result.packages)
+            usage = finder.find({finding.package.name for finding in open_findings})
+            result.ranked = rank(open_findings, signals, usage)
+
+        # 4. Look for names that may be a mistake or a trap.
+        on_step("Checking for suspicious package names")
+        if project.uses_other_index:
+            result.notes.append(
+                "Package names weren't checked for typing mistakes, because this project "
+                "doesn't download only from PyPI."
+            )
+        else:
+            result.warnings += check_names(session, [line.name for line in project.lines])
+
+        # 5. Work out which lines to change, and prove that it helps.
+        on_step("Testing a fix plan")
+        if result.ranked:
+            urgency: dict[str, int] = {}
+            for position, item in enumerate(result.ranked):
+                urgency.setdefault(item.finding.package.name, position)
+            planner = Planner(session, resolver, database, frozenset(active))
+            result.plan = planner.plan(project.lines, resolution.packages, urgency)
+    return result
+
+
+def locate(path: Path) -> Path:
+    """Find the file that lists a project's packages, or explain what is missing."""
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        raise ProjectError(f"there is nothing at {path}. Check the spelling.")
+    for name in ("requirements.txt", "pyproject.toml"):
+        if (path / name).is_file():
+            return path / name
+    if (path / "requirements" / "base.txt").is_file():
+        return path / "requirements" / "base.txt"
+    if (path / "package.json").is_file():
+        raise ProjectError(
+            f"{path} looks like a JavaScript project. Only Python projects are supported."
+        )
+    raise ProjectError(
+        f"{path} has no requirements.txt or pyproject.toml. One of those files lists the "
+        "packages that a Python project needs. If you have installed them already, this command "
+        "makes the list:\n  pip freeze > requirements.txt"
+    )
+
+
+def _use_installed(result: ScanResult, environment: Path, python: str | None) -> None:
+    """Check what is really installed, if the virtual environment has all of it."""
+    installed, missing = read_installed(environment, result.project.lines, python)
+    if missing or not installed:
+        result.environment = None
+        if missing:
+            result.notes.append(
+                f"The virtual environment in {environment.name} doesn't have "
+                f"{', '.join(missing)}, so it wasn't used."
+            )
+        return
+    result.packages = installed
+
+
+def _removed_malware(
+    database: VulnerabilityDatabase, resolution: Resolution, project: ProjectFile
+) -> list[Finding]:
+    """Check whether a package that pip couldn't find was removed for being malicious."""
+    resolved = {package.name for package in resolution.packages}
+    failed = {problem.subject for problem in resolution.problems}
+    names = [line.name for line in project.lines if line.text in failed]
+    return [
+        finding for name in names if name not in resolved for finding in database.find_malware(name)
+    ]

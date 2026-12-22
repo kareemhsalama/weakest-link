@@ -1,0 +1,55 @@
+# Decisions
+
+The choices that shaped the tool, what else was possible, and what each choice costs.
+
+## Show edits first, not flaws
+
+People run a scanner to find out what to do. The example has 25 flaws and needs two edits, so the edits come first and the full list is behind `--details`.
+
+**Cost:** building a plan takes several runs of pip, so a scan with findings takes longer than a simple lookup.
+
+## Test the plan instead of calculating it
+
+The fixed versions in vulnerability records could be put together into a list of upgrades without asking pip. But those versions may not fit together, and a new version can have flaws of its own. Resolving and scanning again catches both.
+
+**Cost:** time, as above. The plan also isn't guaranteed to be the smallest possible one. It tries small changes before large ones and stops at the first that clears everything.
+
+## Let pip choose versions
+
+Working out which versions fit together is hard, and the answer has to match what pip will do later. So the tool asks pip.
+
+**Cost:** pip has to be protected from the file being scanned, which is why `requirements.py` rebuilds it.
+
+## Refuse anything that could run code
+
+Scanning a project shouldn't be riskier than reading it. Source packages, local folders and git links can all run code, so they are left out and reported unless you pass `--allow-source`.
+
+**Cost:** some projects can't be checked fully without that option.
+
+## Rank with ordered questions instead of one score
+
+A score such as 87 out of 100 is hard to argue with, because nobody can see what went into it. Ordered questions let the tool say why each flaw is where it is.
+
+**Cost:** a strict order can be blunt. Attack likelihood shows this well: exact percentages almost never tie, so severity would never have a say. That is why likelihood is compared in bands. The limits, 1% and 10%, are a judgment and not a standard.
+
+## Let a likely attack outrank usage
+
+Whether your code uses a package matters, but the check isn't perfect. If an attack is likely, at 10% or more, the flaw ranks high whether or not the package seems to be used.
+
+## Treat listed packages that run as commands as used
+
+Web servers such as `gunicorn` are started by name and never imported. An earlier version of the ranking put them near the bottom. Now, a package that you list yourself and that adds a command counts as used.
+
+**Cost:** development tools such as code formatters count as used too.
+
+## Put a date on every accepted risk
+
+A list of ignored flaws tends to grow and be forgotten. Each entry needs a reason and an end date, and the flaw counts again after that date.
+
+## Never call an incomplete scan clean
+
+If a package couldn't be checked, the report says so and the exit code is 2. A scanner that stays silent about gaps is worse than none.
+
+## Leave out the HTML report
+
+It was planned, but it repeats what the terminal and the JSON output already show. The fix plan was a better use of the time.
