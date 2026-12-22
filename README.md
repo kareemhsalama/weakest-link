@@ -33,7 +33,7 @@ release notes of jinja2 first. Such a jump often changes how a package is used.
 
 The most urgent packages follow, each with what an attacker could do. Your files are never changed.
 
-It also copes with bigger projects. [A real example](docs/real-example.md) shows its plan for an older public project, and what that plan would break.
+It also copes with bigger projects. [A real example](docs/real-example.md) shows its plan for an older public project, and what broke when it was applied.
 
 ## Try it
 
@@ -150,7 +150,7 @@ Package names, versions and vulnerability ids are sent to PyPI, OSV and EPSS. Yo
 
 - [How it works](docs/how-it-works.md): a tour of a scan and of the code
 - [Decisions](docs/decisions.md): why it is built this way, and what was rejected
-- [Real example](docs/real-example.md): the plan for an older public project
+- [Real example](docs/real-example.md): the plan for an older public project, and what it broke
 - [Ranking test](docs/ranking-test.md): does the order predict real attacks?
 
 ## Development

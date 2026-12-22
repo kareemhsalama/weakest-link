@@ -21,6 +21,11 @@ def test_a_folder_is_never_mistaken_for_a_package(here):
     assert install_command(here / "pyproject.toml", None).endswith(" ./tabulate")
 
 
+def test_a_folder_elsewhere_gets_its_full_path(here, monkeypatch):
+    monkeypatch.chdir(here)
+    assert install_command(here.parent / "pyproject.toml", None).endswith(f" {here.parent}")
+
+
 def test_the_projects_environment_is_named(here, write):
     write({"tabulate/.venv/lib/python3.12/site-packages/pip/__init__.py": ""})
     command = install_command(here / "requirements.txt", here / ".venv")

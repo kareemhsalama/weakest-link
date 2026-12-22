@@ -2,7 +2,7 @@
 
 [flasky](https://github.com/miguelgrinberg/flasky) is the example app from a well-known book about Flask. Its last change was in July 2017, and it lists 30 packages with exact versions, so it is a fair picture of a project that nobody has updated for years.
 
-This page shows what Weakest Link suggested in December 2026, for Python 3.9, and what the plan would break.
+This page shows what Weakest Link suggested in December 2026, for Python 3.9, and what happened when the plan was applied.
 
 ```sh
 weakestlink requirements/common.txt --python 3.9
@@ -32,21 +32,24 @@ The other four flaws are in bleach, Mako and python-dotenv. The report says why:
 
 14 of the 30 listed packages were published only as source code, so they weren't fully checked. Their exact versions were still looked up.
 
-## What would break
+## What broke
 
-The app would not start. I haven't run it. This comes from comparing its code, and that of its packages, with the new versions:
+Everything, at first. flasky has 34 tests that don't need a web browser, and all of them passed with the old versions. After the plan, pip installed every package without complaint, but the app no longer started, so no test could run.
 
-| What asks for it | What it needs | What happened to it |
+These were the causes, in the order they appeared:
+
+| Step | What was wrong | What fixed it |
 | --- | --- | --- |
-| flasky's own `app/models.py` | `TimedJSONWebSignatureSerializer` from itsdangerous | Gone from 2.2.0 |
-| Flask-SQLAlchemy 2.2 | `_app_ctx_stack` from Flask | Gone from 3.1.3 |
-| Flask-Login 0.4.0 | `_request_ctx_stack` from Flask, `url_decode` and `safe_str_cmp` from Werkzeug | Gone from 3.1.3 and 3.1.9 |
-| Flask-WTF 0.14.2 | `Markup` from Jinja2 | Gone from 3.1.6 |
+| 1 | Old Flask extensions use parts of Flask, Werkzeug and Jinja2 that no longer exist | Upgrading eight packages together: Flask-SQLAlchemy, Flask-Login, Flask-WTF, Flask-Migrate, Flask-Mail, Flask-Moment, Flask-PageDown and WTForms. SQLAlchemy went up to 2.0 as well |
+| 2 | flasky makes its sign-in tokens with a class that itsdangerous has removed | A replacement of about 15 lines |
+| 3 | One function in Flask-SQLAlchemy has a new name | One line |
+| 4 | Checking email addresses now needs a separate package | Installing `email_validator` |
+| 5 | Two tests expected full web addresses, and new pages now get short ones | Changing the two tests |
 
-The three Flask extensions would have to be upgraded too, and flasky's sign-in tokens rewritten.
+32 of the 34 tests passed after step 4, and all 34 after step 5. The one test that clicks through the site in a real browser wasn't run. Passing tests also don't prove that everything works.
 
 ## What this shows
 
-- **The plan is a starting point for old projects.** pip accepts these versions together, because the old extensions say that they work with any newer Flask. They don't, and nothing in the package data reveals it.
-- **The warnings matter.** The report marks Flask, Werkzeug, itsdangerous and Jinja2 as big jumps, says that your code wasn't tested, and asks you to read the release notes. Here, that advice is right.
+- **For a project this old, the plan is a starting point.** pip accepts these versions together because the old extensions claim to work with any newer Flask. They don't, and nothing in the package data says so.
+- **The warnings are there for a reason.** The report marks Flask, Werkzeug, itsdangerous and Jinja2 as big jumps, says that your code wasn't tested, and asks you to read the release notes.
 - **Trying real projects finds real bugs.** This one exposed a mistake in Weakest Link itself. SQLAlchemy 1.1.11 has no ready-made download, so pip picked a newer version for another package, and the scan checked that one instead. Two flaws were missed until this was fixed.

@@ -253,6 +253,8 @@ def install_command(file: Path, environment: Path | None) -> str:
 def _local_path(path: Path) -> str:
     """Write a path so that pip can't take it for the name of a package on PyPI."""
     relative = os.path.relpath(path)
+    if relative.startswith(".."):
+        return shlex.quote(str(path.absolute()))  # easier to read than a chain of dots
     return shlex.quote(relative if relative.startswith(".") else f"./{relative}")
 
 
