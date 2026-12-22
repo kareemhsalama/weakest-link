@@ -137,6 +137,12 @@ def test_an_unreadable_pin_moves_if_the_new_versions_rule_it_out(world, plan):
     assert [edit.after for edit in result.edits] == ["app==2.0", "lib==2.0"]
 
 
+def test_an_unreadable_pin_stays_if_nothing_rules_it_out(world, plan):
+    world.packages = {"app": {"1.0": [], "2.0": ["lib"]}, "lib": {"2.0": []}}
+    world.add_flaw("CVE-1", "app", fixed="2.0")
+    assert [edit.after for edit in plan("app==1.0\nlib==1.0\n").edits] == ["app==2.0"]
+
+
 def test_a_neighbour_stays_on_its_major_version_if_it_can(world, plan):
     world.packages = {
         "app": {"1.0": ["lib<1.5"], "2.0": ["lib>=1.5"]},

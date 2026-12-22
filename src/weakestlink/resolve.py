@@ -82,8 +82,10 @@ class Resolver:
                 reason = self._explain(culprit, str(error))
                 problems.append(Problem(culprit.text, reason, culprit.name))
                 pinned += pinned_packages([culprit])
-        found = {package.name for package in packages}
-        packages += [package for package in pinned if package.name not in found]
+        # A package that was set aside may still come in through another one, at a version that the
+        # project doesn't ask for. The exact version in the project's file is what counts.
+        exact = {package.name for package in pinned}
+        packages = pinned + [package for package in packages if package.name not in exact]
         return Resolution(sorted(packages, key=lambda package: package.name), problems, set_aside)
 
     def run_pip(
@@ -240,14 +242,16 @@ def parse_report(report: dict, python: str | None = None) -> list[Package]:
     packages = []
     for item in report["install"]:
         metadata = item["metadata"]
+        limits = dependencies(
+            metadata.get("requires_dist", []), item.get("requested_extras", []), python
+        )
         packages.append(
             Package(
                 name=canonicalize_name(metadata["name"]),
                 version=metadata["version"],
                 direct=item["requested"],
-                needs=dependencies(
-                    metadata.get("requires_dist", []), item.get("requested_extras", []), python
-                ),
+                needs=names_of(limits),
+                limits=limits,
                 url=item.get("download_info", {}).get("url", ""),
                 about=metadata.get("summary") or "",
             )
@@ -255,10 +259,16 @@ def parse_report(report: dict, python: str | None = None) -> list[Package]:
     return packages
 
 
-def dependencies(lines: Iterable[str], extras: Iterable[str], python: str | None) -> frozenset[str]:
-    """Return the names a package depends on, leaving out conditions that don't apply."""
+def names_of(requirements: Iterable[Requirement]) -> frozenset[str]:
+    return frozenset(canonicalize_name(requirement.name) for requirement in requirements)
+
+
+def dependencies(
+    lines: Iterable[str], extras: Iterable[str], python: str | None
+) -> tuple[Requirement, ...]:
+    """Return what a package depends on, leaving out conditions that don't apply."""
     environment = marker_environment(python)
-    names = set()
+    result = []
     for line in lines:
         try:
             requirement = Requirement(line)
@@ -268,5 +278,5 @@ def dependencies(lines: Iterable[str], extras: Iterable[str], python: str | None
         if marker is None or any(
             marker.evaluate({**environment, "extra": extra}) for extra in ("", *extras)
         ):
-            names.add(canonicalize_name(requirement.name))
-    return frozenset(names)
+            result.append(requirement)
+    return tuple(result)

@@ -19,6 +19,7 @@ from enum import IntEnum
 import requests
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from weakestlink.models import Finding, Package, RequirementLine
@@ -120,19 +121,21 @@ class Planner:
 
         Their exact versions stay in the result, or their flaws would seem to have been fixed.
         """
-        usable = [line for line in lines if line not in self._set_aside]
+        set_aside = [line for line in lines if line in self._set_aside]
+        usable = [line for line in lines if line not in set_aside]
         packages = self.resolver.run_pip(usable, constraints or [])
-        chosen = {package.name: Version(package.version) for package in packages}
-        kept = [line for line in lines if line in self._set_aside]
-        # pip didn't see these lines, so check that they don't rule out what it chose.
+        kept = {package.name: package for package in pinned_packages(set_aside)}
+        # pip didn't see the exact versions of those, so check that the others accept them.
         blocked = {
-            line.name
-            for line in kept
-            if line.name in chosen and not _allows(line, chosen[line.name])
+            name
+            for package in packages
+            for need in package.limits
+            if (name := canonicalize_name(need.name)) in kept
+            and not need.specifier.contains(kept[name].version, prereleases=True)
         }
         if blocked:
-            raise ResolveError("a line that pip can't use is in conflict", blocked)
-        return packages + [p for p in pinned_packages(kept) if p.name not in chosen]
+            raise ResolveError("a line that pip can't use is in the way", blocked)
+        return [p for p in packages if p.name not in kept] + list(kept.values())
 
     # Choosing versions to aim for
 

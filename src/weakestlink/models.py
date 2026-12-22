@@ -41,7 +41,8 @@ class Package:
     name: str
     version: str
     direct: bool = True  # listed by the project, rather than pulled in by another package
-    needs: frozenset[str] = field(default=frozenset(), compare=False)  # what it depends on
+    needs: frozenset[str] = field(default=frozenset(), compare=False)  # names of what it depends on
+    limits: tuple[Requirement, ...] = field(default=(), compare=False)  # with allowed versions
     url: str = field(default="", compare=False)  # where pip would download it from
     modules: frozenset[str] | None = field(default=None, compare=False)  # what it lets you import
     has_command: bool | None = field(default=None, compare=False)  # can it be run by name?

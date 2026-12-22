@@ -8,6 +8,7 @@ from weakestlink.resolve import (
     blamed_packages,
     dependencies,
     exact_version,
+    names_of,
     parse_report,
 )
 
@@ -42,8 +43,8 @@ def test_report_becomes_packages():
 
 def test_dependencies_follow_extras_and_python_version():
     lines = ['a; extra == "x"', 'b; extra == "y"', 'c; python_version < "3.9"', "not valid!"]
-    assert dependencies(lines, ["x"], "3.12") == {"a"}
-    assert dependencies(lines, [], "3.8") == {"c"}
+    assert names_of(dependencies(lines, ["x"], "3.12")) == {"a"}
+    assert names_of(dependencies(lines, [], "3.8")) == {"c"}
 
 
 def test_pip_only_gets_a_cleaned_copy(write, pip_output):
@@ -137,6 +138,16 @@ def test_pip_errors_are_raised(write, pip_output):
 )
 def test_exact_version(text, expected):
     assert exact_version(Requirement(text)) == expected
+
+
+def test_an_exact_version_is_not_replaced_by_one_that_comes_in_with_another(write, world):
+    world.packages = {"app": {"1.0": ["old"]}, "old": {"2.0": []}}
+    scanner, lines = resolver(write({"requirements.txt": "app\nold==1.0\n"}))
+    packages = scanner.resolve(lines).packages
+    assert [(package.name, package.version) for package in packages] == [
+        ("app", "1.0"),
+        ("old", "1.0"),
+    ]
 
 
 def test_pip_names_the_packages_behind_a_conflict():

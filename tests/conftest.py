@@ -146,6 +146,7 @@ class World:
                 version,
                 direct=name in direct,
                 needs=frozenset(Requirement(need).name for need in self.packages[name][version]),
+                limits=tuple(Requirement(need) for need in self.packages[name][version]),
             )
             for name, version in sorted(chosen.items())
         ]

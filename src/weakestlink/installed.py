@@ -11,7 +11,7 @@ from packaging.utils import canonicalize_name
 
 from weakestlink.imports import ProjectImports, importing_file, modules_in
 from weakestlink.models import Package, RequirementLine
-from weakestlink.resolve import dependencies
+from weakestlink.resolve import dependencies, names_of
 
 BUILD_TOOLS = {"pip", "setuptools", "wheel"}  # in most environments, whatever the project lists
 
@@ -87,7 +87,7 @@ def _to_package(
         name=name,
         version=item.version,
         direct=name in direct,
-        needs=dependencies(item.requires or [], direct.get(name, ()), python),
+        needs=names_of(dependencies(item.requires or [], direct.get(name, ()), python)),
         modules=frozenset(modules_in(files)) or None,
         has_command=any(point.group == "console_scripts" for point in item.entry_points),
         about=item.metadata.get("Summary") or "",
