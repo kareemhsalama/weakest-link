@@ -18,19 +18,22 @@ def item(exploited=False, usage=Usage.UNUSED, likelihood=0.01, severity=5.0, mal
 def test_accepted_risks_end_after_their_last_day(write):
     policy = read_policy([write({"weakestlink.toml": RISK})])
     finding = Finding(Package("a", "1"), "GHSA-1", ("CVE-1",), "", None)
-    assert list(policy.active(date(2027, 1, 31))) == ["CVE-1"]
-    assert policy.expired([finding], date(2027, 1, 31)) == []
-    assert policy.active(date(2027, 2, 1)) == {}
-    assert [risk.id for risk in policy.expired([finding], date(2027, 2, 1))] == ["CVE-1"]
-    assert policy.expired([], date(2027, 2, 1)) == []
+    assert list(policy.flaws(date(2027, 1, 31))) == ["CVE-1"]
+    assert policy.warnings([finding], [], date(2027, 1, 31)) == []
+    assert policy.flaws(date(2027, 2, 1)) == {}
+    assert "ran out" in policy.warnings([finding], [], date(2027, 2, 1))[0]
+    assert "matches nothing" in policy.warnings([], [], date(2027, 2, 1))[0]
 
 
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        (RISK.replace('id = "CVE-1"\n', ""), "no id"),
+        (RISK.replace('id = "CVE-1"\n', ""), "needs either the id"),
         (RISK.replace("Not used.", " "), "needs a reason"),
         (RISK.replace("until = 2027-01-31", 'until = "soon"'), "needs an end date"),
+        (RISK.replace("2027-01-31", "9999-01-01"), "more than a year"),
+        (RISK.replace("[[accept]]", "[accept]"), "double brackets"),
+        ("fail-on = []", "at least one rule"),
         ("ignore = []", "unknown setting: ignore"),
         ('fail-on = "sometimes"', "not a rule"),
         ("fail-on = [", "could not read"),

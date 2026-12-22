@@ -67,7 +67,8 @@ class Resolver:
                     packages = []
                     break
                 remaining.remove(culprit)
-                problems.append(Problem(culprit.text, self._explain(culprit, str(error))))
+                reason = self._explain(culprit, str(error))
+                problems.append(Problem(culprit.text, reason, culprit.name))
                 pinned += _pinned([culprit])
         found = {package.name for package in packages}
         packages += [package for package in pinned if package.name not in found]

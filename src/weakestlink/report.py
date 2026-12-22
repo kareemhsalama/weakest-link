@@ -79,8 +79,14 @@ def _print_verdict(console: Console, result: ScanResult) -> None:
         verdict = f"{count(len(ranked), *FLAWS)} in {affected} of {count(total, 'package')}."
     elif result.problems:
         verdict = "No known vulnerabilities found, but not everything could be checked."
-    else:
+    elif result.accepted:
+        verdict = f"No open vulnerabilities in {count(total, 'package')}."
+    elif total:
         verdict = f"No known vulnerabilities found in {count(total, 'package')}."
+    else:
+        verdict = f"{result.project.path.name} doesn't list any packages, so nothing was checked."
+    if result.accepted:
+        verdict += f" {len(result.accepted)} accepted for now."
     console.print(Text(verdict, style="bold"))
     if ranked:
         console.print(_attack_summary(ranked))
@@ -285,11 +291,14 @@ def _print_unchecked(console: Console, problems: list[Problem]) -> None:
 
 
 def _print_accepted(console: Console, result: ScanResult) -> None:
-    if not result.accepted:
+    if not result.accepted and not result.accepted_unchecked:
         return
     console.print(Text("\nAccepted for now", style="bold"))
     for finding, risk in result.accepted:
-        text = f"{finding.package.name} {risk.id}, until {risk.until}: {risk.reason}"
+        text = f"{finding.package.name} {risk.subject}, until {risk.until}: {risk.reason}"
+        console.print(Padding(Text(printable(text)), (0, 0, 0, 3)))
+    for problem, risk in result.accepted_unchecked:
+        text = f"{problem.subject}, not checked, until {risk.until}: {risk.reason}"
         console.print(Padding(Text(printable(text)), (0, 0, 0, 3)))
 
 

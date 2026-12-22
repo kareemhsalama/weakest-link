@@ -173,7 +173,7 @@ def test_malware_comes_before_the_plan(world, write, run):
 def test_malware_cannot_be_accepted(world, write, run):
     world.packages = {"trap": {"1.0": []}}
     world.add_flaw("MAL-1", "trap")
-    policy = '[[accept]]\nid = "MAL-1"\nreason = "x"\nuntil = 2999-01-01\n'
+    policy = f'[[accept]]\nid = "MAL-1"\nreason = "x"\nuntil = {date.today()}\n'
     code, output, _ = run(write({"requirements.txt": "trap\n", "weakestlink.toml": policy}))
     assert code == 1
     assert "STOP" in output
@@ -188,6 +188,33 @@ def test_accepted_risks_count_until_they_run_out(example, write, run, days, code
     assert result == code
     assert ("Accepted for now" in output) == (code == 0)
     assert ("ran out" in output) == (code == 1)
+
+
+def test_accepted_flaws_show_in_the_headline(example, write, run):
+    policy = f'[[accept]]\nid = "cve-1"\nreason = "x"\nuntil = {date.today()}\n'
+    folder = write({"requirements.txt": "jinja2==2.10\n", "weakestlink.toml": policy})
+    assert "No open vulnerabilities in 1 package. 1 accepted for now." in run(folder)[1]
+
+
+def test_a_package_that_cannot_be_checked_can_be_accepted(world, write, run):
+    world.packages = {"idna": {"3.7": []}}
+    policy = f'[[accept]]\npackage = "Made_Up"\nreason = "Private."\nuntil = {date.today()}\n'
+    folder = write({"requirements.txt": "idna\nmade-up\n", "weakestlink.toml": policy})
+    code, output, _ = run(folder)
+    assert code == 0
+    assert "made-up, not checked, until" in output
+
+
+def test_a_mistyped_accepted_id_is_pointed_out(example, write, run):
+    policy = f'[[accept]]\nid = "CVE-7"\nreason = "x"\nuntil = {date.today()}\n'
+    folder = write({"requirements.txt": "jinja2==2.10\n", "weakestlink.toml": policy})
+    code, output, _ = run(folder)
+    assert code == 1
+    assert "CVE-7 matches nothing" in output
+
+
+def test_an_empty_file_does_not_look_checked(world, write, run):
+    assert "doesn't list any packages" in run(write({"requirements.txt": "# later\n"}))[1]
 
 
 def test_rules_decide_the_exit_code(example, folder, run):

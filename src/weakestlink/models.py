@@ -31,6 +31,7 @@ class Problem:
 
     subject: str
     reason: str
+    package: str = ""  # the package's name, if the problem is about one
 
 
 @dataclass(frozen=True)

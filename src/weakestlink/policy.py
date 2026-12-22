@@ -6,15 +6,22 @@ fail-on = ["known-attacks", "high"]   # what makes the scan fail
 id = "CVE-2024-35195"
 reason = "We never turn certificate checks off."
 until = 2027-03-31
+
+[[accept]]                            # a package that can't be checked, such as a source package
+package = "docopt"
+reason = "Old, but only used by our release script."
+until = 2027-03-31
 """
 
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from weakestlink.models import Finding, RankedFinding, Usage
+from packaging.utils import canonicalize_name
+
+from weakestlink.models import Finding, Problem, RankedFinding, Usage
 from weakestlink.rank import SEVERITY_BANDS, is_likely
 
 if sys.version_info >= (3, 11):
@@ -23,6 +30,7 @@ else:
     import tomli as tomllib
 
 FILE_NAME = "weakestlink.toml"
+LONGEST = timedelta(days=366)  # an end date far in the future is no end date
 
 # Each rule answers one question: should this finding make the scan fail?
 RULES: dict[str, Callable[[RankedFinding], bool]] = {
@@ -41,11 +49,12 @@ class PolicyError(Exception):
 
 @dataclass(frozen=True)
 class AcceptedRisk:
-    """A flaw that someone chose to live with until a date."""
+    """A flaw, or a package that can't be checked, that someone chose to live with for a while."""
 
-    id: str
+    subject: str  # the flaw's id or the package's name
     reason: str
     until: date
+    is_package: bool = False
 
 
 @dataclass
@@ -55,14 +64,36 @@ class Policy:
     accepted: list[AcceptedRisk] = field(default_factory=list)
     fail_on: list[str] = field(default_factory=lambda: ["any"])
 
-    def active(self, today: date) -> dict[str, AcceptedRisk]:
-        """Return the accepted risks that haven't expired. The end date itself still counts."""
-        return {risk.id: risk for risk in self.accepted if risk.until >= today}
+    def flaws(self, today: date) -> dict[str, AcceptedRisk]:
+        """Return the accepted flaws by id. The end date itself still counts."""
+        return {
+            risk.subject: risk
+            for risk in self.accepted
+            if not risk.is_package and risk.until >= today
+        }
 
-    def expired(self, findings: list[Finding], today: date) -> list[AcceptedRisk]:
-        """Return the risks that have run out and still apply to the project."""
+    def unchecked_packages(self, today: date) -> dict[str, AcceptedRisk]:
+        """Return the packages, by name, that are accepted even if they can't be checked."""
+        return {
+            risk.subject: risk for risk in self.accepted if risk.is_package and risk.until >= today
+        }
+
+    def warnings(self, findings: list[Finding], problems: list[Problem], today: date) -> list[str]:
+        """Point out entries that have run out, and those that match nothing."""
         present = {i for finding in findings for i in finding.ids}
-        return [risk for risk in self.accepted if risk.until < today and risk.id in present]
+        present |= {problem.package for problem in problems}
+        warnings = []
+        for risk in self.accepted:
+            if risk.subject not in present:
+                warnings.append(
+                    f"the accepted risk {risk.subject} matches nothing that was found. Check the "
+                    f"spelling, or remove it from {FILE_NAME} if it is solved"
+                )
+            elif risk.until < today:
+                warnings.append(
+                    f"the accepted risk {risk.subject} ran out on {risk.until}, so it counts again"
+                )
+        return warnings
 
     def fails(self, ranked: list[RankedFinding]) -> bool:
         """Say whether these findings should fail the scan. A malicious package always does."""
@@ -90,9 +121,16 @@ def parse_policy(data: dict) -> Policy:
     policy = Policy()
     if "fail-on" in data:
         rules = data["fail-on"]
-        policy.fail_on = parse_rules([rules] if isinstance(rules, str) else rules)
-    for entry in data.get("accept", []):
-        policy.accepted.append(_parse_risk(entry))
+        rules = [rules] if isinstance(rules, str) else rules
+        if not isinstance(rules, list) or not rules:
+            raise PolicyError(f'fail-on in {FILE_NAME} needs at least one rule, such as ["high"]')
+        policy.fail_on = parse_rules(rules)
+    entries = data.get("accept", [])
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise PolicyError(
+            f"write each accepted risk in {FILE_NAME} under [[accept]], in double brackets"
+        )
+    policy.accepted = [_parse_risk(entry) for entry in entries]
     return policy
 
 
@@ -105,9 +143,14 @@ def parse_rules(names: list[str]) -> list[str]:
 
 
 def _parse_risk(entry: dict) -> AcceptedRisk:
-    name = entry.get("id")
-    if not name:
-        raise PolicyError(f"an accepted risk in {FILE_NAME} has no id")
+    kinds = [kind for kind in ("id", "package") if str(entry.get(kind, "")).strip()]
+    if len(kinds) != 1:
+        raise PolicyError(
+            f"each accepted risk in {FILE_NAME} needs either the id of a flaw or the name of a "
+            "package that can't be checked"
+        )
+    is_package = kinds == ["package"]
+    name = str(entry[kinds[0]]).strip()
     # Without a reason and an end date, an accepted risk soon becomes a forgotten one.
     if not str(entry.get("reason", "")).strip():
         raise PolicyError(f"{name} in {FILE_NAME} needs a reason")
@@ -116,4 +159,16 @@ def _parse_risk(entry: dict) -> AcceptedRisk:
         until = until.date()
     if not isinstance(until, date):
         raise PolicyError(f"{name} in {FILE_NAME} needs an end date, such as until = 2027-03-31")
-    return AcceptedRisk(name, entry["reason"], until)
+    if until > date.today() + LONGEST:
+        raise PolicyError(
+            f"{name} in {FILE_NAME} is accepted for more than a year. Pick a closer date"
+        )
+    subject = canonicalize_name(name) if is_package else _tidy_id(name)
+    return AcceptedRisk(subject, str(entry["reason"]), until, is_package)
+
+
+def _tidy_id(flaw_id: str) -> str:
+    """Write an id the way databases do: CVE-2024-35195, but GHSA-9wx4-h78v-vm56."""
+    prefix, dash, rest = flaw_id.partition("-")
+    prefix = prefix.upper()
+    return prefix + dash + (rest.lower() if prefix == "GHSA" else rest.upper())

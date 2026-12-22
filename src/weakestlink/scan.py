@@ -49,6 +49,7 @@ class ScanResult:
     ranked: list[RankedFinding] = field(default_factory=list)
     only_in_file: int = 0  # findings in what the file asks for, but not in what is installed
     accepted: list[tuple[Finding, AcceptedRisk]] = field(default_factory=list)
+    accepted_unchecked: list[tuple[Problem, AcceptedRisk]] = field(default_factory=list)
     plan: FixPlan | None = None
     problems: list[Problem] = field(default_factory=list)  # packages that weren't fully checked
     undecided: set[str] = field(default_factory=set)  # rules that lacked the facts they need
@@ -102,7 +103,9 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
             findings += extra
         findings += _check_removed(result, session, database, resolution)
         today = date.today()
-        active = policy.active(today)
+        active = policy.flaws(today)
+        result.warnings += policy.warnings(findings, result.problems, today)
+        _accept_unchecked(result, today)
         open_findings = []
         for finding in findings:
             risk = next((active[i] for i in sorted(finding.ids) if i in active), None)
@@ -113,10 +116,6 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
                 open_findings.append(finding)
         if installed:
             result.only_in_file = sum(finding in extra for finding in open_findings)
-        result.warnings += [
-            f"the accepted risk {risk.id} ran out on {risk.until}, so it counts again"
-            for risk in policy.expired(findings, today)
-        ]
 
         # 3. Decide which flaws matter most.
         on_step("Checking for known attacks and how your code uses each package")
@@ -209,6 +208,17 @@ def _still_unchecked(
         if line.name in versions and line.requirement.specifier.contains(versions[line.name], True)
     }
     return [problem for problem in resolution.problems if problem.subject not in covered]
+
+
+def _accept_unchecked(result: ScanResult, today: date) -> None:
+    """Set aside the problems with packages that the project accepts unchecked."""
+    accepted = result.policy.unchecked_packages(today)
+    result.accepted_unchecked = [
+        (problem, accepted[problem.package])
+        for problem in result.problems
+        if problem.package in accepted
+    ]
+    result.problems = [p for p in result.problems if p.package not in accepted]
 
 
 def _check_removed(

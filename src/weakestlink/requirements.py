@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from weakestlink.models import Problem, RequirementLine
 
@@ -244,7 +245,8 @@ def _read_package(
         project.trusted.append(text)
     elif requirement is not None or _looks_like_location(text, path):
         reason = f"It comes from a folder, git or a web address, so it can run code. {TRUST_HINT}."
-        project.problems.append(Problem(text, reason))
+        name = canonicalize_name(requirement.name) if requirement else ""
+        project.problems.append(Problem(text, reason, name))
     else:
         project.problems.append(Problem(text, "This isn't a valid package name and version."))
 

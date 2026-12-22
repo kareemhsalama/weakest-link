@@ -85,12 +85,20 @@ Put a `weakestlink.toml` file beside your requirements file:
 # What makes the scan fail. Without this, any finding does.
 fail-on = ["known-attacks", "high"]
 
-# A flaw you have decided to live with, for now. All three lines are required.
+# A flaw you have decided to live with, for now. A reason and an end date are required.
 [[accept]]
 id = "CVE-2024-35195"
 reason = "We never turn certificate checks off."
 until = 2027-03-31
+
+# A package that can't be checked, such as one published only as source code.
+[[accept]]
+package = "docopt"
+reason = "Old, but only our release script uses it."
+until = 2027-03-31
 ```
+
+An end date can be at most a year away. Anyone who can change this file can hide a flaw, so look at it closely when someone proposes a change to your project.
 
 The rules are `any`, `known-attacks`, `likely`, `used`, `high` and `critical`. Malicious packages always fail, and can't be accepted.
 

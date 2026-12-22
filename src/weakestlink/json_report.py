@@ -21,6 +21,10 @@ def to_json(result: ScanResult) -> dict:
             {**_finding(finding), "reason": risk.reason, "until": risk.until.isoformat()}
             for finding, risk in result.accepted
         ],
+        "accepted_unchecked": [
+            {**_problem(problem), "accepted_because": risk.reason, "until": risk.until.isoformat()}
+            for problem, risk in result.accepted_unchecked
+        ],
         "not_checked": [_problem(problem) for problem in result.problems],
         "warnings": result.warnings,
         "notes": result.notes,
