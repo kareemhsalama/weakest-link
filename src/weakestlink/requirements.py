@@ -4,6 +4,11 @@ The files being scanned may come from a stranger, and pip obeys options written 
 of those options, --no-binary, makes pip run a package's own build script. So pip never sees the
 original file. This module keeps only the parts known to be safe, and pip gets a new file made
 from those.
+
+A download site chosen by the project isn't safe either. A ready-made package from there can ask
+for a source package by its web address, and pip runs the build script of that one, even with
+--only-binary. PyPI doesn't accept packages that do this, so PyPI is the only site used unless
+the person scanning says that they trust the project.
 """
 
 import re
@@ -11,6 +16,7 @@ import shlex
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from packaging.markers import default_environment
 from packaging.requirements import InvalidRequirement, Requirement
@@ -29,7 +35,7 @@ SHORT_OPTIONS = {
     "-c": "--constraint",
     "-e": "--editable",
 }
-# Where to download from. These can't run code, because only prebuilt packages are accepted.
+# Where to download from.
 INDEX_OPTIONS = {"--index-url", "--extra-index-url", "--find-links", "--trusted-host"}
 OPTIONS_WITH_VALUE = INDEX_OPTIONS | {
     "--requirement",
@@ -41,6 +47,7 @@ OPTIONS_WITH_VALUE = INDEX_OPTIONS | {
 OPTIONS_WITHOUT_VALUE = {"--require-hashes", "--prefer-binary", "--no-index", "--pre"}
 # Harmless, and they make no difference to a scan.
 IGNORED_OPTIONS = {"--require-hashes", "--prefer-binary", "--only-binary", "--no-index"}
+PYPI_HOSTS = {"pypi.org", "pypi.python.org"}
 TRUST_HINT = "Pass --allow-source if you trust this project"
 
 
@@ -55,9 +62,10 @@ class ProjectFile:
     path: Path
     lines: list[RequirementLine] = field(default_factory=list)
     constraints: list[RequirementLine] = field(default_factory=list)
-    options: list[str] = field(default_factory=list)  # safe options to pass on to pip
+    options: list[str] = field(default_factory=list)  # options to pass on to pip
     trusted: list[str] = field(default_factory=list)  # lines used only with --allow-source
     problems: list[Problem] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     uses_hashes: bool = False
 
@@ -171,12 +179,28 @@ def _read_option(
     project: ProjectFile, option: str, value: str, path: Path, allow_source: bool
 ) -> None:
     """Keep an option if it is safe, and otherwise say why it was left out."""
-    written = f"{option} {value}".strip()
+    written = re.sub("//[^/@]*@", "//", f"{option} {value}".strip())  # leave out any password
     if "${" in value and not allow_source:
         # pip would fill this in, which could send a secret to an address in the file.
         reason = f"It uses a secret from your computer. {TRUST_HINT}."
         project.problems.append(Problem(written, reason))
     elif option in INDEX_OPTIONS:
+        if option != "--find-links" and _is_pypi(value):
+            return  # pip uses PyPI anyway
+        if not allow_source:
+            if option != "--trusted-host":  # it means nothing without its download site
+                reason = (
+                    "Only PyPI was used. A package from another download site can run code on "
+                    f"your computer. {TRUST_HINT}."
+                )
+                project.problems.append(Problem(written, reason))
+            return
+        if option == "--extra-index-url":
+            project.warnings.append(
+                f"{path.name} adds a second download site. For each package, pip takes the newest "
+                "version from either site, so an attacker could publish a package on PyPI under "
+                "the name of a private one. Use a single site if you can."
+            )
         if option == "--find-links" and (path.parent / value).exists():
             value = str((path.parent / value).resolve())
         project.options.append(f"{option} {shlex.quote(value)}")
@@ -214,8 +238,7 @@ def _read_package(
         requirement = Requirement(text)
     except InvalidRequirement:
         requirement = None
-    is_wheel = requirement is not None and _is_wheel_address(requirement.url)
-    if requirement is not None and (requirement.url is None or is_wheel):
+    if requirement is not None and requirement.url is None:
         target.append(RequirementLine(requirement, text, path, number))
     elif allow_source:
         project.trusted.append(text)
@@ -226,8 +249,10 @@ def _read_package(
         project.problems.append(Problem(text, "This isn't a valid package name and version."))
 
 
-def _is_wheel_address(url: str | None) -> bool:
-    return bool(url) and url.startswith("https://") and url.split("#")[0].endswith(".whl")
+def _is_pypi(address: str) -> bool:
+    """Accept PyPI as a full address or, as --trusted-host has it, as a bare host name."""
+    parts = urlsplit(address)
+    return address in PYPI_HOSTS or (parts.scheme == "https" and parts.netloc in PYPI_HOSTS)
 
 
 def _looks_like_location(text: str, path: Path) -> bool:

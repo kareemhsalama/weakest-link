@@ -65,6 +65,7 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
     resolution = resolver.resolve(project.lines)
 
     result = ScanResult(project, root, environment, resolution.packages, policy)
+    result.warnings += project.warnings
     result.notes += project.notes
     if environment:
         _use_installed(result, environment, python)

@@ -22,9 +22,13 @@ Working out which versions fit together is hard, and the answer has to match wha
 
 ## Refuse anything that could run code
 
-Scanning a project shouldn't be riskier than reading it. Source packages, local folders and git links can all run code, so they are left out and reported unless you pass `--allow-source`.
+People scan projects they don't know yet, so a scan mustn't run a project's code. Source packages, local folders and git links can all do that, so they are left out and reported unless you pass `--allow-source`.
 
-**Cost:** some projects can't be checked fully without that option.
+A download site named by the project is refused too. This was a mistake in the first version: a ready-made package from such a site could ask for a source package by its web address, and pip then ran that package's build script. [`tests/test_real_pip.py`](../tests/test_real_pip.py) repeats the attack with the real pip.
+
+This lowers the risk but doesn't remove it. pip still downloads and reads files from PyPI that strangers wrote.
+
+**Cost:** some projects can't be checked fully without that option, including those that use a private download site.
 
 ## Rank with ordered questions instead of one score
 

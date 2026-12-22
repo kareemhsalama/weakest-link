@@ -80,16 +80,35 @@ def test_risky_lines_need_permission(write, line):
     assert trusting.problems == []
 
 
-def test_places_to_download_from_are_kept(write):
-    text = "-i https://example.com/simple --trusted-host example.com\n--find-links wheels\n"
-    folder = write({"requirements.txt": text, "wheels/x": ""})
-    project = read(folder)
+DOWNLOAD_SITES = "-i https://me:pw@example.com/simple --trusted-host example.com\n-f wheels\n"
+
+
+def test_other_download_sites_are_refused(write):
+    project = read(write({"requirements.txt": DOWNLOAD_SITES, "wheels/x": ""}))
+    assert project.options == []
+    subjects = [problem.subject for problem in project.problems]
+    assert subjects == ["--index-url https://example.com/simple", "--find-links wheels"]
+
+
+def test_other_download_sites_are_kept_for_trusted_projects(write):
+    folder = write({"requirements.txt": DOWNLOAD_SITES, "wheels/x": ""})
+    project = read(folder, allow_source=True)
     assert project.options == [
-        "--index-url https://example.com/simple",
+        "--index-url https://me:pw@example.com/simple",
         "--trusted-host example.com",
         f"--find-links {folder.resolve() / 'wheels'}",
     ]
     assert project.uses_other_index
+
+
+def test_a_second_download_site_is_a_warning(write):
+    folder = write({"requirements.txt": "--extra-index-url https://example.com/simple\n"})
+    assert "second download site" in read(folder, allow_source=True).warnings[0]
+
+
+def test_naming_pypi_itself_is_fine(write):
+    project = read(write({"requirements.txt": "-i https://pypi.org/simple\nidna\n"}))
+    assert (project.options, project.problems) == ([], [])
 
 
 def test_lines_for_other_python_versions_are_reported(write):
