@@ -70,7 +70,7 @@ def _print_malware(console: Console, result: ScanResult) -> None:
 
 
 def _print_verdict(console: Console, result: ScanResult) -> None:
-    ranked, total = result.ranked, len(result.packages)
+    ranked, total = result.ranked, len({package.name for package in result.packages})
     if ranked:
         affected = len({item.finding.package.name for item in ranked})
         verdict = f"{count(len(ranked), *FLAWS)} in {affected} of {count(total, 'package')}."
@@ -98,7 +98,14 @@ def _what_was_checked(result: ScanResult) -> str:
     """Say which versions the result is about, so that "nothing found" can't mislead."""
     file = result.project.path.name
     if result.environment:
-        return f"Checked: the versions installed in {result.environment.name}, for {file}."
+        text = (
+            f"Checked: the versions installed in {result.environment.name}, and those that pip "
+            f"would install today from {file}."
+        )
+        if number := result.only_in_file:
+            verb = "is" if number == 1 else "are"
+            text += f" {number} of the flaws {verb} only in what {file} asks for."
+        return text
     return (
         f"Checked: the versions that pip would install today from {file}. "
         "What you have installed may be older."
@@ -132,6 +139,8 @@ def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
     _print_install(console, result, "2. ")
     if result.project.uses_hashes:
         console.print("This file lists hashes, so remake it with the tool that wrote it.")
+    if result.environment and (other := len(result.ranked) - plan.before) > 0:
+        console.print(f"That also clears {other} more, found only in what is installed now.")
     left = count(len(plan.remaining), "known vulnerability", "known vulnerabilities")
     console.print(f"Tested: these changes were made on a copy and scanned again. {left} left.")
     edited = {edit.before.text for edit in plan.edits if edit.before}

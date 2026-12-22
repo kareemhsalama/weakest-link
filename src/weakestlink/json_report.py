@@ -8,7 +8,7 @@ from weakestlink.scan import ScanResult
 def to_json(result: ScanResult) -> dict:
     return {
         "file": result.project.path.name,
-        "checked": "installed" if result.environment else "fresh install",
+        "checked": "installed and fresh install" if result.environment else "fresh install",
         "complete": not result.problems,
         "fails": result.policy.fails(result.ranked),
         "packages": [_package(package) for package in result.packages],

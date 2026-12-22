@@ -39,11 +39,12 @@ class ScanResult:
 
     project: ProjectFile
     root: Path
-    environment: Path | None  # the virtual environment that was checked, if any
+    environment: Path | None  # the virtual environment whose versions were checked too, if any
     own_environment: Path | None  # the project's virtual environment, even if it wasn't checked
     packages: list[Package]
     policy: Policy
     ranked: list[RankedFinding] = field(default_factory=list)
+    only_in_file: int = 0  # findings in what the file asks for, but not in what is installed
     accepted: list[tuple[Finding, AcceptedRisk]] = field(default_factory=list)
     plan: FixPlan | None = None
     problems: list[Problem] = field(default_factory=list)  # packages that weren't fully checked
@@ -69,18 +70,23 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
     result = ScanResult(project, root, environment, own_environment, resolution.packages, policy)
     result.warnings += project.warnings
     result.notes += project.notes
-    if environment:
-        _use_installed(result, environment, python)
-    # What pip can't find today only matters if today's versions are being checked.
     result.problems += project.problems
-    if result.environment is None:
-        result.problems += resolution.problems
+    installed = _read_environment(result, environment, python) if environment else []
+    result.problems += _still_unchecked(resolution, project, installed)
+    if installed:
+        # Both matter: one is running now, and the other is what the next install brings.
+        result.packages = _both(resolution.packages, installed)
 
     with new_session() as session:
         # 2. Look every package up in the vulnerability database.
         on_step(f"Looking up {len(result.packages)} packages")
         database = VulnerabilityDatabase(session)
-        findings = database.find(result.packages)
+        findings = database.find(installed or result.packages)
+        if installed:
+            known = {i for finding in findings for i in finding.ids}
+            others = [package for package in result.packages if package not in installed]
+            extra = [f for f in database.find(others) if f.ids.isdisjoint(known)]
+            findings += extra
         findings += _removed_malware(database, resolution, project)
         today = date.today()
         active = policy.active(today)
@@ -92,6 +98,8 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
                 result.accepted.append((finding, risk))
             else:
                 open_findings.append(finding)
+        if installed:
+            result.only_in_file = sum(finding in extra for finding in open_findings)
         result.warnings += [
             f"the accepted risk {risk.id} ran out on {risk.until}, so it counts again"
             for risk in policy.expired(findings, today)
@@ -154,18 +162,39 @@ def locate(path: Path) -> Path:
     )
 
 
-def _use_installed(result: ScanResult, environment: Path, python: str | None) -> None:
-    """Check what is really installed, if the virtual environment has all of it."""
+def _read_environment(result: ScanResult, environment: Path, python: str | None) -> list[Package]:
+    """Return what is really installed, if the virtual environment has all of the project."""
     installed, missing = read_installed(environment, result.project.lines, python)
+    if missing:
+        result.notes.append(
+            f"The virtual environment in {environment.name} doesn't have "
+            f"{', '.join(missing)}, so it wasn't used."
+        )
     if missing or not installed:
         result.environment = None
-        if missing:
-            result.notes.append(
-                f"The virtual environment in {environment.name} doesn't have "
-                f"{', '.join(missing)}, so it wasn't used."
-            )
-        return
-    result.packages = installed
+        return []
+    return installed
+
+
+def _both(fresh: list[Package], installed: list[Package]) -> list[Package]:
+    """Combine two sets of packages. A package at two versions appears twice, installed last."""
+    return sorted(
+        [package for package in fresh if package not in installed] + installed,
+        key=lambda package: package.name,
+    )
+
+
+def _still_unchecked(
+    resolution: Resolution, project: ProjectFile, installed: list[Package]
+) -> list[Problem]:
+    """Leave out what pip couldn't find if a version that fits is installed and was checked."""
+    versions = {package.name: package.version for package in installed}
+    covered = {
+        line.text
+        for line in project.lines
+        if line.name in versions and line.requirement.specifier.contains(versions[line.name], True)
+    }
+    return [problem for problem in resolution.problems if problem.subject not in covered]
 
 
 def _removed_malware(

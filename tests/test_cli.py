@@ -113,6 +113,33 @@ def test_installed_versions_are_checked_when_there_are_any(example, write, run):
     assert code == 0
 
 
+def test_a_safe_environment_cannot_hide_a_vulnerable_file(example, write, run):
+    folder = write(
+        {
+            "requirements.txt": "jinja2==2.10\n",
+            ".venv/pyvenv.cfg": "version = 3.12.4\n",
+            f"{SITE}/jinja2-3.1.6.dist-info/METADATA": "Name: jinja2\nVersion: 3.1.6\n",
+        }
+    )
+    code, output, _ = run(folder)
+    assert code == 1
+    assert "1 vulnerability in 1 of 1 package." in output
+    assert "1 of the flaws is only in what requirements.txt asks for." in output
+    assert "+ jinja2==3.1.6" in output
+
+
+def test_the_same_flaw_in_both_versions_counts_once(example, write, run):
+    example.packages["jinja2"]["2.9"] = []
+    folder = write(
+        {
+            "requirements.txt": "jinja2==2.10\n",
+            ".venv/pyvenv.cfg": "version = 3.12.4\n",
+            f"{SITE}/jinja2-2.9.dist-info/METADATA": "Name: jinja2\nVersion: 2.9\n",
+        }
+    )
+    assert "1 vulnerability in 1 of 1 package." in run(folder)[1]
+
+
 def test_incomplete_environment_is_not_used(example, write, run):
     folder = write({"requirements.txt": "jinja2\n", ".venv/pyvenv.cfg": "version = 3.12.4\n"})
     code, output, _ = run(folder)

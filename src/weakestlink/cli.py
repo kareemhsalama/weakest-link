@@ -167,7 +167,7 @@ def _add_scan_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--fresh",
         action="store_true",
-        help="check what pip would install today, even if the project has a virtual environment",
+        help="check only what pip would install today, and not what is installed",
     )
     parser.add_argument(
         "--python", metavar="VERSION", help="Python version that the project uses, such as 3.11"

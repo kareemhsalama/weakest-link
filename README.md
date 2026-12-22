@@ -53,7 +53,7 @@ Useful options for a scan:
 | --- | --- |
 | `--details` | Shows every flaw, with ids, scores, links and the reason for its position |
 | `--json` | Prints the full result for other programs |
-| `--fresh` | Checks what pip would install today, even if the project has a virtual environment |
+| `--fresh` | Checks only what pip would install today, and not what is installed |
 | `--source FOLDER` | Says where the project's code is, if it isn't beside the requirements file |
 | `--python 3.9` | Checks for the Python version that the project uses |
 | `--fail-on RULE` | Chooses what makes the scan fail (see below) |
@@ -61,7 +61,7 @@ Useful options for a scan:
 
 ## Which versions are checked
 
-If the project folder has a virtual environment with all the listed packages, the installed versions are checked. Otherwise, it's the versions that pip would install today. The report always says which.
+Always the versions that pip would install today. If the project folder has a virtual environment with all the listed packages, the installed versions are checked too, because they can be older or newer. The report says which were checked.
 
 ## How flaws are ranked
 

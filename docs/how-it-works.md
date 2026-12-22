@@ -28,7 +28,7 @@ The dotted arrow is the main idea. The plan isn't a guess: each version of it go
 
 **Choosing versions** ([`resolve.py`](../src/weakestlink/resolve.py)). The example lists only two packages, but they need five more. pip's dry run works out all seven without installing any. If pip can't find a package, that package is set aside with an explanation and the rest are still checked.
 
-**Reading what is installed** ([`installed.py`](../src/weakestlink/installed.py)). If the project has a virtual environment, its packages are read from the text files that pip leaves there. Those are the versions really in use.
+**Reading what is installed** ([`installed.py`](../src/weakestlink/installed.py)). If the project has a virtual environment, its packages are read from the text files that pip leaves there. Those are the versions really in use, so they are looked up as well.
 
 ### 2. Look up known flaws
 
