@@ -1,0 +1,22 @@
+name: Weekly scan
+
+# The tool checks its own packages. This runs apart from the tests, because a newly published flaw
+# has nothing to do with whatever change someone is proposing that day.
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays at 6:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install .
+      - run: weakestlink . --details

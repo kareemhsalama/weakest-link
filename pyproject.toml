@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "weakestlink"
 version = "0.1.0"
-description = "Find the smallest change that clears a Python project's known vulnerabilities, and prove that it works."
+description = "Find which lines to change to clear a Python project's known vulnerabilities, and test the change by scanning again."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -23,7 +23,7 @@ dependencies = [
 weakestlink = "weakestlink.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff==0.17.8"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/weakestlink"]
