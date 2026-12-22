@@ -134,9 +134,11 @@ class World:
     def run_pip(self, lines, constraints=()):
         self.pip_runs += 1
         limits = [Requirement(text) for text in constraints]
-        chosen = self._choose([line.requirement for line in lines], {}, limits)
+        self.blamed = self.reasons = set()
+        wanted = [(line.requirement, canonicalize_name(line.requirement.name)) for line in lines]
+        chosen = self._choose(wanted, {}, limits)
         if chosen is None:
-            raise ResolveError("ERROR: Cannot install these: conflicting dependencies")
+            raise ResolveError("ERROR: Cannot install these: conflicting", self.blamed)
         direct = {line.name for line in lines}
         return [
             Package(
@@ -149,30 +151,40 @@ class World:
         ]
 
     def _choose(self, wanted, chosen, limits):
-        """Pick the newest versions that satisfy everything, going back when stuck."""
+        """Pick the newest versions that satisfy everything, going back when stuck.
+
+        wanted holds each requirement with the name of the package that asks for it.
+        """
         if not wanted:
             return chosen
-        first, *rest = wanted
+        (first, asker), *rest = wanted
         name = canonicalize_name(first.name)
         if name in chosen:
-            fits = first.specifier.contains(chosen[name])
-            return self._choose(rest, chosen, limits) if fits else None
+            if first.specifier.contains(chosen[name]):
+                return self._choose(rest, chosen, limits)
+            self.blamed = self.reasons = {name, asker}
+            return None
         rules = [first, *(limit for limit in limits if limit.name == name)]
-        fitting = [
-            version
-            for version in sorted(self.packages.get(name, {}), key=Version, reverse=True)
-            if all(rule.specifier.contains(version) for rule in rules)
-        ]
-        if not fitting:
+        versions = sorted(self.packages.get(name, {}), key=Version, reverse=True)
+        if not any(first.specifier.contains(version) for version in versions):
             raise ResolveError(
                 f"ERROR: Could not find a version that satisfies the requirement {first} "
-                "(from versions: none)"
+                "(from versions: none)",
+                {name, asker},
             )
+        fitting = [v for v in versions if all(rule.specifier.contains(v) for rule in rules)]
+        reasons = {asker}
+        if not fitting:
+            self.blamed = {name, asker}
         for version in fitting:
-            needs = [Requirement(need) for need in self.packages[name][version]]
+            needs = [(Requirement(need), name) for need in self.packages[name][version]]
             result = self._choose([*rest, *needs], {**chosen, name: version}, limits)
             if result is not None:
                 return result
+            if name not in self.reasons:
+                return None  # another version of this package would fail in the same way
+            reasons |= self.reasons
+        self.reasons = reasons - {name}
         return None
 
 
@@ -230,14 +242,14 @@ def pip_output(monkeypatch):
         queue = list(results)
 
         def run(command, **kwargs):
+            report = next(a for a in command if a.startswith("--report=")).split("=", 1)[1]
             file = next(a for a in command if a.startswith("--requirement=")).split("=", 1)[1]
             calls.append((command, Path(file).read_text()))
             result = queue.pop(0)
             if isinstance(result, str):
                 return resolve.subprocess.CompletedProcess(command, 1, "", result)
-            return resolve.subprocess.CompletedProcess(
-                command, 0, json.dumps({"install": result}), ""
-            )
+            Path(report).write_text(json.dumps({"install": result}))
+            return resolve.subprocess.CompletedProcess(command, 0, "", "")
 
         monkeypatch.setattr(resolve.subprocess, "run", run)
         return calls

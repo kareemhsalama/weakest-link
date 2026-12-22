@@ -2,7 +2,14 @@ import pytest
 from packaging.requirements import Requirement
 
 from weakestlink.requirements import read_project
-from weakestlink.resolve import ResolveError, Resolver, dependencies, exact_version, parse_report
+from weakestlink.resolve import (
+    ResolveError,
+    Resolver,
+    blamed_packages,
+    dependencies,
+    exact_version,
+    parse_report,
+)
 
 
 def item(name, version="1.0", requested=True, requires=(), **extra):
@@ -130,3 +137,17 @@ def test_pip_errors_are_raised(write, pip_output):
 )
 def test_exact_version(text, expected):
     assert exact_version(Requirement(text)) == expected
+
+
+def test_pip_names_the_packages_behind_a_conflict():
+    output = """
+The conflict is caused by:
+    The user requested werkzeug==2.0.0
+    flask[async] 3.0.0 depends on Werkzeug>=3.0.0
+    The user requested (constraint) Typing_Extensions<4.0
+
+ERROR: Cannot install -r r.txt (line 3) because these package versions have conflicting dependencies.
+"""
+    assert blamed_packages(output) == {"werkzeug", "flask", "typing-extensions"}
+    output = f"{missing('numpy==1.0')} (from pandas==2.0->-r r.txt (line 1))"
+    assert blamed_packages(output) == {"numpy", "pandas"}

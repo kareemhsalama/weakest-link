@@ -27,8 +27,17 @@ from weakestlink.requirements import ProjectFile, marker_environment
 NOT_FOUND = re.compile(r"satisfies the requirement (.+?) \(from ")
 
 
+REQUESTED = re.compile(r"The user requested (?:\(constraint\) )?([A-Za-z0-9._-]+)")
+DEPENDS = re.compile(r"^\s*([A-Za-z0-9._-]+)\S* \S+ depends on ([A-Za-z0-9._-]+)", re.MULTILINE)
+PIP_TIMEOUT = 300  # seconds. pip can search for a very long time when many versions are allowed
+
+
 class ResolveError(Exception):
     """pip could not work out a set of versions."""
+
+    def __init__(self, message: str, involved: Iterable[str] = ()):
+        super().__init__(message)
+        self.involved = frozenset(involved)  # the packages that pip blames
 
 
 @dataclass
@@ -37,6 +46,7 @@ class Resolution:
 
     packages: list[Package]
     problems: list[Problem] = field(default_factory=list)
+    set_aside: list[RequirementLine] = field(default_factory=list)  # lines pip can't use at all
 
 
 @dataclass(frozen=True)
@@ -50,6 +60,7 @@ class Resolver:
     def resolve(self, lines: list[RequirementLine], constraints: Iterable[str] = ()) -> Resolution:
         """Resolve these lines, setting aside any that pip can't find."""
         remaining = list(lines)
+        set_aside = []
         problems = []
         pinned = []  # packages set aside whose exact version is still known
         while True:
@@ -63,16 +74,17 @@ class Resolver:
                     reason = _explain_failure(str(error))
                     subjects = [line.text for line in remaining] or [self.project.path.name]
                     problems += [Problem(subject, reason) for subject in subjects]
-                    pinned += _pinned(remaining)
+                    pinned += pinned_packages(remaining)
                     packages = []
                     break
                 remaining.remove(culprit)
+                set_aside.append(culprit)
                 reason = self._explain(culprit, str(error))
                 problems.append(Problem(culprit.text, reason, culprit.name))
-                pinned += _pinned([culprit])
+                pinned += pinned_packages([culprit])
         found = {package.name for package in packages}
         packages += [package for package in pinned if package.name not in found]
-        return Resolution(sorted(packages, key=lambda package: package.name), problems)
+        return Resolution(sorted(packages, key=lambda package: package.name), problems, set_aside)
 
     def run_pip(
         self, lines: list[RequirementLine], constraints: Iterable[str] = ()
@@ -85,6 +97,7 @@ class Resolver:
             # Conditions such as python_version < "3.12" were already checked when reading.
             texts = [_without_marker(line.requirement) for line in lines]
             wanted.write_text("\n".join([*self.project.options, *trusted, *texts]) + "\n")
+            report = Path(folder, "report.json")
             limit_file = Path(folder, "constraints.txt")
             limit_file.write_text("\n".join(limits) + "\n")
             command = [
@@ -95,10 +108,9 @@ class Resolver:
                 "install",
                 "--dry-run",
                 "--ignore-installed",
-                "--quiet",
                 "--disable-pip-version-check",
                 "--no-input",
-                "--report=-",
+                f"--report={report}",
                 f"--requirement={wanted}",
                 f"--constraint={limit_file}",
             ]
@@ -107,12 +119,21 @@ class Resolver:
                 command.append("--only-binary=:all:")
                 if self.python:
                     command += [f"--python-version={self.python}", f"--target={folder}/unused"]
-            result = subprocess.run(
-                command, check=False, capture_output=True, text=True, cwd=self.project.path.parent
-            )
-        if result.returncode != 0:
-            raise ResolveError(result.stderr.strip() or "pip failed without an error message")
-        return parse_report(json.loads(result.stdout), self.python)
+            try:
+                result = subprocess.run(
+                    command,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    cwd=self.project.path.parent,
+                    timeout=PIP_TIMEOUT,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ResolveError("pip took too long to find versions that fit") from error
+            if result.returncode != 0:
+                message = result.stderr.strip() or "pip failed without an error message"
+                raise ResolveError(message, blamed_packages(f"{result.stdout}\n{message}"))
+            return parse_report(json.loads(report.read_text(encoding="utf-8")), self.python)
 
     def _explain(self, line: RequirementLine, error: str) -> str:
         """Say in plain words why pip couldn't find a package."""
@@ -152,7 +173,7 @@ class Resolver:
         )
 
 
-def _pinned(lines: list[RequirementLine]) -> list[Package]:
+def pinned_packages(lines: list[RequirementLine]) -> list[Package]:
     """Return the packages whose exact version is written in the project's file."""
     versions = [(line.name, exact_version(line.requirement)) for line in lines]
     return [Package(name, version) for name, version in versions if version]
@@ -166,6 +187,16 @@ def _explain_failure(error: str) -> str:
         )
     lines = [line for line in error.splitlines() if line.lower().startswith("error:")]
     return f"pip stopped with this message: {(lines or error.splitlines())[-1]}"
+
+
+def blamed_packages(output: str) -> set[str]:
+    """Return the packages that pip names when it explains why versions don't fit together."""
+    names = set(REQUESTED.findall(output))
+    names |= {name for pair in DEPENDS.findall(output) for name in pair}
+    if missing := NOT_FOUND.search(output):
+        names |= {re.split(r"[^A-Za-z0-9._-]", missing.group(1))[0]}
+        names |= set(re.findall(r"\(from ([A-Za-z0-9._-]+)==", missing.string))
+    return {canonicalize_name(name) for name in names}
 
 
 def _find_culprit(error: str, lines: list[RequirementLine]) -> RequirementLine | None:

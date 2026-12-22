@@ -2,9 +2,9 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.version import Version
 
-from weakestlink.models import RequirementLine
+from weakestlink.models import Finding, Package, RequirementLine
 from weakestlink.osv import VulnerabilityDatabase
-from weakestlink.plan import Planner, raise_line
+from weakestlink.plan import Planner, is_safer, raise_line
 from weakestlink.requirements import read_project
 from weakestlink.resolve import Resolver
 
@@ -15,10 +15,10 @@ def plan(world, write):
         folder = write({"requirements.txt": text})
         project = read_project(folder / "requirements.txt")
         resolver = Resolver(project)
-        packages = resolver.resolve(project.lines).packages
+        resolution = resolver.resolve(project.lines)
         planner = Planner(world, resolver, VulnerabilityDatabase(world), frozenset(accepted))
-        names = {package.name: 0 for package in packages}
-        return planner.plan(project.lines, packages, urgency or names)
+        names = {package.name: 0 for package in resolution.packages}
+        return planner.plan(project.lines, resolution, urgency or names)
 
     return run
 
@@ -119,6 +119,50 @@ def test_a_version_without_flaws_is_preferred_to_the_listed_fix(world, plan):
     world.add_flaw("CVE-1", "app", fixed="1.1")
     world.add_flaw("CVE-2", "app", introduced="1.1", fixed="1.2")
     assert changes(plan("app==1.0\n")) == [("app==1.0", "app==1.2", 1)]
+
+
+def test_an_unreadable_package_does_not_hide_an_upgrade(example, plan):
+    # docopt has no usable download, so pip never gets as far as jinja2 while it is there.
+    example.add_flaw("CVE-9", "docopt")
+    result = plan("jinja2==2.10\ndocopt==0.6.2\n")
+    assert changes(result) == [("jinja2==2.10", "jinja2==3.1.6", 1)]
+    # Its own flaw hasn't gone away just because pip can't install it.
+    assert [finding.id for finding in result.remaining] == ["CVE-9"]
+
+
+def test_an_unreadable_pin_moves_if_the_new_versions_rule_it_out(world, plan):
+    world.packages = {"app": {"1.0": [], "2.0": ["lib>=2"]}, "lib": {"2.0": []}}
+    world.add_flaw("CVE-1", "app", fixed="2.0")
+    result = plan("app==1.0\nlib==1.0\n")
+    assert [edit.after for edit in result.edits] == ["app==2.0", "lib==2.0"]
+
+
+def test_a_neighbour_stays_on_its_major_version_if_it_can(world, plan):
+    world.packages = {
+        "app": {"1.0": ["lib<1.5"], "2.0": ["lib>=1.5"]},
+        "lib": {"1.0": [], "1.6": [], "2.0": []},
+    }
+    world.add_flaw("CVE-1", "app", fixed="2.0")
+    result = plan("app==1.0\nlib==1.0\n")
+    assert [edit.after for edit in result.edits] == ["app==2.0", "lib==1.6"]
+
+
+def flaws(*severities):
+    return [Finding(Package("a", "1"), "X", (), "", None, severity=s) for s in severities]
+
+
+@pytest.mark.parametrize(
+    ("after", "before", "safer"),
+    [
+        ([5.0], [5.0, 5.0], True),
+        ([5.0], [5.0], False),
+        ([9.8], [5.0, 5.0], False),  # one critical flaw is no better than two medium ones
+        ([5.0], [9.8, 3.0], True),
+        ([None], [5.0, 5.0], True),
+    ],
+)
+def test_fewer_flaws_must_not_mean_worse_ones(after, before, safer):
+    assert is_safer(flaws(*after), flaws(*before)) is safer
 
 
 def test_no_fix_means_no_edits(world, plan):

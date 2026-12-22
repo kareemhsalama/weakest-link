@@ -156,7 +156,7 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
             for position, item in enumerate(result.ranked):
                 urgency.setdefault(item.finding.package.name, position)
             planner = Planner(session, resolver, database, frozenset(active))
-            result.plan = planner.plan(project.lines, resolution.packages, urgency)
+            result.plan = planner.plan(project.lines, resolution, urgency)
     return result
 
 
