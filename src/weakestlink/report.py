@@ -48,6 +48,9 @@ def print_report(console: Console, result: ScanResult, details: bool = False) ->
             _print_most_urgent(console, result.ranked)
     _print_unchecked(console, result.problems)
     _print_accepted(console, result)
+    for rule in result.undecided_rules:
+        text = f"\nThe rule {rule} couldn't be decided, so this scan doesn't count as passed."
+        console.print(Text(text, style="bold yellow"))
     for warning in result.warnings:
         console.print(Text(f"\nWarning: {printable(warning)}", style="yellow"))
     for note in result.notes:
@@ -115,6 +118,8 @@ def _what_was_checked(result: ScanResult) -> str:
 def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
     file = result.project.path
     console.print()
+    if any(item.finding.malicious for item in result.ranked):
+        console.print(Text("Deal with the malicious package above first.", style="bold red"))
     if not plan.edits and plan.before == 0 and result.environment:
         console.print(Text(f"What to do: update what is installed. {file.name} is fine.", "bold"))
         _print_install(console, result)

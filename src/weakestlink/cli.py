@@ -8,6 +8,7 @@ weakestlink projects FOLDER      scan every project in a folder
 import argparse
 import json
 import sys
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -45,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(str(error))
     except KeyboardInterrupt:
         return _fail("stopped")
+    except Exception:  # noqa: BLE001
+        # Python would exit with 1, which here means that vulnerabilities were found.
+        traceback.print_exc()
+        return _fail("something went wrong inside Weakest Link, so nothing was decided")
 
 
 # The three commands
@@ -150,7 +155,7 @@ def _exit_code(result: ScanResult) -> int:
     if result.policy.fails(result.ranked):
         return EXIT_VULNERABLE
     # A scan that skipped something must never look like a clean one.
-    return EXIT_INCOMPLETE if result.problems else EXIT_OK
+    return EXIT_OK if result.complete else EXIT_INCOMPLETE
 
 
 def _add_scan_options(parser: argparse.ArgumentParser) -> None:

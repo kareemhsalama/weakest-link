@@ -52,6 +52,7 @@ class World:
     likelihoods: dict[str, float] = field(default_factory=dict)
     uploaded: str = "2015-01-01T00:00:00Z"
     pip_runs: int = 0
+    down: tuple[str, ...] = ()  # parts of addresses that don't answer
 
     def add_flaw(self, flaw_id, name, fixed=None, introduced="0", **extra):
         events = [{"introduced": introduced}, *([{"fixed": fixed}] if fixed else [])]
@@ -90,6 +91,8 @@ class World:
         return {"vulns": found} if found else {}
 
     def get(self, url, params=None, timeout=None, **kwargs):
+        if any(part in url for part in self.down):
+            raise http.requests.ConnectionError("no answer")
         last = url.rstrip("/").rsplit("/", 1)[-1]
         if "api.osv.dev" in url:
             return Reply(self.flaws[last])

@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+import requests
+
 from weakestlink.http import new_session
 from weakestlink.imports import find_imports, find_project_root
 from weakestlink.installed import environment_python, find_environment, read_installed
@@ -15,6 +17,7 @@ from weakestlink.models import Finding, Package, Problem, RankedFinding
 from weakestlink.osv import VulnerabilityDatabase
 from weakestlink.plan import FixPlan, Planner
 from weakestlink.policy import AcceptedRisk, Policy, read_policy
+from weakestlink.pypi import fetch_listing
 from weakestlink.rank import UsageFinder, rank
 from weakestlink.requirements import ProjectError, ProjectFile, read_project
 from weakestlink.resolve import Resolution, Resolver
@@ -48,8 +51,18 @@ class ScanResult:
     accepted: list[tuple[Finding, AcceptedRisk]] = field(default_factory=list)
     plan: FixPlan | None = None
     problems: list[Problem] = field(default_factory=list)  # packages that weren't fully checked
+    undecided: set[str] = field(default_factory=set)  # rules that lacked the facts they need
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+
+    @property
+    def undecided_rules(self) -> list[str]:
+        """The project's own rules that couldn't be decided, so this scan can't pass."""
+        return [rule for rule in self.policy.fail_on if rule in self.undecided]
+
+    @property
+    def complete(self) -> bool:
+        return not self.problems and not self.undecided_rules
 
 
 def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: None) -> ScanResult:
@@ -87,7 +100,7 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
             others = [package for package in result.packages if package not in installed]
             extra = [f for f in database.find(others) if f.ids.isdisjoint(known)]
             findings += extra
-        findings += _removed_malware(database, resolution, project)
+        findings += _check_removed(result, session, database, resolution)
         today = date.today()
         active = policy.active(today)
         open_findings = []
@@ -110,6 +123,7 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
         if open_findings:
             signals = fetch_signals(session, open_findings)
             result.warnings += signals.warnings
+            result.undecided = signals.undecided
             imports = find_imports(root)
             if imports.unreadable:
                 names = ", ".join(imports.unreadable)
@@ -197,13 +211,35 @@ def _still_unchecked(
     return [problem for problem in resolution.problems if problem.subject not in covered]
 
 
-def _removed_malware(
-    database: VulnerabilityDatabase, resolution: Resolution, project: ProjectFile
+def _check_removed(
+    result: ScanResult,
+    session: requests.Session,
+    database: VulnerabilityDatabase,
+    resolution: Resolution,
 ) -> list[Finding]:
-    """Check whether a package that pip couldn't find was removed for being malicious."""
+    """Check whether a package that pip couldn't find was removed for being malicious.
+
+    Popular packages have had a few malicious releases too, so a report alone proves little. It
+    is only an alarm if PyPI no longer has the package at all.
+    """
     resolved = {package.name for package in resolution.packages}
     failed = {problem.subject for problem in resolution.problems}
-    names = [line.name for line in project.lines if line.text in failed]
-    return [
-        finding for name in names if name not in resolved for finding in database.find_malware(name)
-    ]
+    alarms = []
+    for line in result.project.lines:
+        if line.text not in failed or line.name in resolved:
+            continue
+        reports = database.find_malware(line.name)
+        if not reports:
+            continue
+        try:
+            removed = fetch_listing(session, line.name, None) is None
+        except (requests.RequestException, ValueError, KeyError):
+            removed = False
+        if removed and not result.project.uses_other_index:
+            alarms += reports
+        else:
+            result.warnings.append(
+                f"some past versions of {line.name} were malicious. Nothing shows that you have "
+                f"one of them. Details: {reports[0].link}"
+            )
+    return alarms

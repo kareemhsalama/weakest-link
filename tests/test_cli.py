@@ -154,6 +154,22 @@ def test_removed_malware_is_an_alarm(world, write, run):
     assert output.startswith("STOP: trap (any version) is malicious.")
 
 
+def test_a_popular_package_with_a_bad_past_is_not_an_alarm(world, write, run):
+    world.packages = {"litellm": {"1.0": []}}
+    world.add_flaw("MAL-1", "litellm", introduced="0.5", fixed="0.6")
+    code, output, _ = run(write({"requirements.txt": "litellm>=99\n"}))
+    assert code == 2
+    assert "STOP" not in output
+    assert "some past versions of litellm were malicious" in output
+
+
+def test_malware_comes_before_the_plan(world, write, run):
+    world.packages = {"app": {"1.0": [], "2.0": []}}
+    world.add_flaw("MAL-1", "app", fixed="2.0")
+    output = run(write({"requirements.txt": "app==1.0\n"}))[1]
+    assert output.index("STOP") < output.index("Deal with the malicious") < output.index("+ app==")
+
+
 def test_malware_cannot_be_accepted(world, write, run):
     world.packages = {"trap": {"1.0": []}}
     world.add_flaw("MAL-1", "trap")
@@ -179,6 +195,24 @@ def test_rules_decide_the_exit_code(example, folder, run):
     assert run(folder, "--fail-on", "critical", "--fail-on", "high")[0] == 1
     code, _, errors = run(folder, "--fail-on", "sometimes")
     assert (code, "not a rule" in errors) == (2, True)
+
+
+@pytest.mark.parametrize(("rule", "site"), [("known-attacks", "kev-data"), ("likely", "first.org")])
+def test_a_rule_without_its_facts_never_passes(example, folder, run, rule, site):
+    example.down = (site,)
+    code, output, _ = run(folder, "--fail-on", rule)
+    assert code == 2
+    assert f"The rule {rule} couldn't be decided" in output
+    # A rule that doesn't need the missing facts still works.
+    assert run(folder, "--fail-on", "critical")[0] == 0
+
+
+def test_a_crash_is_not_mistaken_for_a_finding(folder, run, monkeypatch):
+    def crash(*_):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(cli, "scan", crash)
+    assert run(folder)[0] == 2
 
 
 def test_explain(example, folder, run):

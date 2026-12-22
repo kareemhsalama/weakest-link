@@ -26,6 +26,7 @@ class Signals:
     exploited: set[str] | None = None  # None means the list couldn't be fetched
     likelihoods: dict[str, float] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    undecided: set[str] = field(default_factory=set)  # rules for failing that need what is missing
 
 
 def fetch_signals(session: requests.Session, findings: list[Finding]) -> Signals:
@@ -36,10 +37,12 @@ def fetch_signals(session: requests.Session, findings: list[Finding]) -> Signals
         signals.exploited = fetch_known_exploited(session)
     except SignalError as error:
         signals.warnings.append(f"could not check for known attacks: {error}")
+        signals.undecided.add("known-attacks")
     try:
         signals.likelihoods = fetch_attack_likelihood(session, cves)
     except SignalError as error:
         signals.warnings.append(f"could not check how likely attacks are: {error}")
+        signals.undecided.add("likely")
     return signals
 
 
