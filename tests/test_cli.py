@@ -42,7 +42,8 @@ def test_report_opens_with_a_tested_plan(example, folder, run):
     assert "Checked: the versions that pip would install today from requirements.txt." in output
     assert "What to do: change these 2 lines and all 4 go away." in output
     assert "requirements.txt, line 1 (clears 1)\n   - jinja2==2.10\n   + jinja2==3.1.6" in output
-    assert "pip install --upgrade --upgrade-strategy eager -r" in output
+    assert "2. Turn on your project's own virtual environment" in output
+    assert "python -m pip install --upgrade --upgrade-strategy eager -r" in output
     assert "scanned again. 0 known vulnerabilities left." in output
     assert "To see the other 1" in output
     assert "CVE-1" not in output
@@ -189,7 +190,7 @@ def test_projects_share_one_list_of_upgrades(example, write, run):
 @pytest.mark.parametrize(
     ("files", "message"),
     [
-        ({}, "pip freeze > requirements.txt"),
+        ({}, "python -m pip freeze > requirements.txt"),
         ({"package.json": "{}"}, "JavaScript"),
     ],
 )

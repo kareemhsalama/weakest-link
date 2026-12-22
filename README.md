@@ -33,11 +33,11 @@ The three most urgent flaws follow, each with what an attacker could do. Your fi
 You need Python 3.10 or later. From this folder:
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
+pipx install .
 weakestlink examples/vulnerable
 ```
+
+[pipx](https://pipx.pypa.io) gives a tool its own virtual environment, which is a private set of packages. That matters here: if Weakest Link shared an environment with your project, installing your project's packages could break it.
 
 ## Commands
 
@@ -115,6 +115,8 @@ Package names, versions and vulnerability ids are sent to PyPI, OSV and EPSS. Yo
 ## Development
 
 ```sh
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -e . pytest ruff
 pytest
 ruff check . && ruff format --check .

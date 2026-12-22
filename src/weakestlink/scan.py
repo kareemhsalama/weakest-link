@@ -40,6 +40,7 @@ class ScanResult:
     project: ProjectFile
     root: Path
     environment: Path | None  # the virtual environment that was checked, if any
+    own_environment: Path | None  # the project's virtual environment, even if it wasn't checked
     packages: list[Package]
     policy: Policy
     ranked: list[RankedFinding] = field(default_factory=list)
@@ -57,14 +58,15 @@ def scan(options: ScanOptions, on_step: Callable[[str], None] = lambda step: Non
     file = locate(options.path)
     root = options.source or (options.path if options.path.is_dir() else find_project_root(file))
     root = root.resolve()
-    environment = None if options.fresh else find_environment(root)
+    own_environment = find_environment(root)
+    environment = None if options.fresh else own_environment
     python = options.python or (environment_python(environment) if environment else None)
     project = read_project(file, options.allow_source, python)
     policy = read_policy([file.resolve().parent, root])
     resolver = Resolver(project, options.allow_source, None if options.allow_source else python)
     resolution = resolver.resolve(project.lines)
 
-    result = ScanResult(project, root, environment, resolution.packages, policy)
+    result = ScanResult(project, root, environment, own_environment, resolution.packages, policy)
     result.warnings += project.warnings
     result.notes += project.notes
     if environment:
@@ -146,8 +148,9 @@ def locate(path: Path) -> Path:
         )
     raise ProjectError(
         f"{path} has no requirements.txt or pyproject.toml. One of those files lists the "
-        "packages that a Python project needs. If you have installed them already, this command "
-        "makes the list:\n  pip freeze > requirements.txt"
+        "packages that a Python project needs. If you have installed them already, turn on the "
+        "project's own virtual environment, and this command makes the list:\n"
+        "  python -m pip freeze > requirements.txt"
     )
 
 

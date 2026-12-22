@@ -6,6 +6,7 @@ back it up.
 
 import os
 import shlex
+import sys
 from pathlib import Path
 
 from rich.console import Console
@@ -109,7 +110,7 @@ def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
     console.print()
     if not plan.edits and plan.before == 0 and result.environment:
         console.print(Text(f"What to do: update what is installed. {file.name} is fine.", "bold"))
-        _print_install(console, file)
+        _print_install(console, result)
         console.print("Tested: a fresh install has 0 known vulnerabilities.")
         return
     if not plan.edits:
@@ -125,9 +126,10 @@ def _print_plan(console: Console, result: ScanResult, plan: FixPlan) -> None:
     else:
         title = f"What to do: change {lines} to clear {cleared} of {plan.before}."
     console.print(Text(title, style="bold"))
+    console.print(f"\n1. Edit and save {'this line' if len(plan.edits) == 1 else 'these lines'}:")
     for edit in plan.edits:
         _print_edit(console, edit, file)
-    _print_install(console, file)
+    _print_install(console, result, "2. ")
     if result.project.uses_hashes:
         console.print("This file lists hashes, so remake it with the tool that wrote it.")
     left = count(len(plan.remaining), "known vulnerability", "known vulnerabilities")
@@ -160,15 +162,52 @@ def _print_edit(console: Console, edit: Edit, file: Path) -> None:
     console.print(Padding(table, (0, 0, 0, 3)))
 
 
-def _print_install(console: Console, file: Path) -> None:
-    if file.name == "pyproject.toml":
-        target = shlex.quote(os.path.relpath(file.parent))
+def _print_install(console: Console, result: ScanResult, number: str = "") -> None:
+    """Say how to install the new versions into the project's own virtual environment.
+
+    pip installs into whichever environment is turned on. That is often the one that this tool
+    runs in, so the command names the right one whenever it is known.
+    """
+    environment = result.own_environment
+    if environment is None:
+        intro = (
+            "Turn on your project's own virtual environment, not the one that Weakest Link runs "
+            "in. Then install the new versions:"
+        )
+    elif environment.resolve() == Path(sys.prefix).resolve():
+        intro = (
+            "Weakest Link runs in this project's environment, and the new versions could break "
+            "it. Install Weakest Link somewhere else first, for example with pipx. Then install "
+            "the new versions:"
+        )
     else:
-        target = f"-r {shlex.quote(os.path.relpath(file))}"
-    console.print("\nTo install the new versions, run:")
-    # "eager" also updates the packages that your packages need.
-    command = f"pip install --upgrade --upgrade-strategy eager {target}"
+        intro = "Install the new versions:"
+    console.print(f"\n{number}{intro}")
+    command = install_command(result.project.path, environment)
     console.print(Text(f"   {command}\n", style="cyan"), soft_wrap=True)
+
+
+def install_command(file: Path, environment: Path | None) -> str:
+    """Return the command that installs what a project's file asks for."""
+    target = _local_path(file.parent if file.name == "pyproject.toml" else file)
+    if file.name != "pyproject.toml":
+        target = f"-r {target}"
+    if environment is None:
+        python = "python"
+    else:
+        windows = environment / "Scripts" / "python.exe"
+        python = _local_path(windows if windows.exists() else environment / "bin" / "python")
+        if not any(environment.glob("[Ll]ib/**/site-packages/pip")):
+            # Environments made by uv have no pip of their own.
+            return f"uv pip install --python {python} --upgrade {target}"
+    # "eager" also updates the packages that your packages need.
+    return f"{python} -m pip install --upgrade --upgrade-strategy eager {target}"
+
+
+def _local_path(path: Path) -> str:
+    """Write a path so that pip can't take it for the name of a package on PyPI."""
+    relative = os.path.relpath(path)
+    return shlex.quote(relative if relative.startswith(".") else f"./{relative}")
 
 
 def _print_remaining(console: Console, remaining: list[Finding]) -> None:
